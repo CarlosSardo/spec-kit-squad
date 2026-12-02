@@ -33,13 +33,12 @@ jobs:
   # ---------------------------------------------------------------------------
   unit:
     name: Unit / ${{ matrix.os }}
-    # macos-15: the macos-latest (macOS 26) pool rarely assigns runners; revert once it settles.
-    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || format('{0}-latest', matrix.os) }}
+    runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu, macos, windows]
+        os: [ubuntu, windows]
     defaults:
       run:
         shell: bash
@@ -60,9 +59,8 @@ jobs:
       - name: pytest tests/unit
         run: python -m pytest tests/unit -q
 
-      # POSIX: the system /bin/bash (3.2 on macOS) runs the launcher end to end.
-      - name: Bash launcher under /bin/bash
-        if: runner.os != 'Windows'
+      - name: Bash launcher end to end
+        if: runner.os == 'Linux'
         env:
           SQUAD_CLI: ${{ github.workspace }}/tests/unit/fake_squad.py
         run: |
@@ -144,8 +142,7 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e:
     name: E2E / ${{ matrix.os }} / Spec Kit ${{ matrix.speckit }} / ${{ matrix.script }}
-    # macos-15: the macos-latest (macOS 26) pool rarely assigns runners; revert once it settles.
-    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || format('{0}-latest', matrix.os) }}
+    runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -155,8 +152,6 @@ jobs:
           - {os: ubuntu, speckit: min, script: ps}
           - {os: ubuntu, speckit: latest, script: sh}
           - {os: ubuntu, speckit: latest, script: ps}
-          # macOS: run.sh and the bash launcher under the system bash 3.2.
-          - {os: macos, speckit: min, script: sh}
           # Windows: run.sh under Git Bash, the engine through PowerShell.
           - {os: windows, speckit: min, script: ps}
     defaults:
@@ -202,11 +197,9 @@ jobs:
           SPECKIT_REF: ${{ steps.speckit.outputs.ref }}
           SCRIPT_TYPE: ${{ matrix.script }}
           E2E_TMPDIR: ${{ runner.temp }}
-          # macOS: /bin/bash is 3.2; elsewhere the bash on PATH.
-          E2E_BASH: ${{ matrix.os == 'macos' && '/bin/bash' || 'bash' }}
         run: |
-          "$E2E_BASH" --version | head -n1
-          "$E2E_BASH" tests/e2e/run.sh --keep --sdk
+          bash --version | head -n1
+          bash tests/e2e/run.sh --keep --sdk
 
       - name: Upload work directory
         if: failure()

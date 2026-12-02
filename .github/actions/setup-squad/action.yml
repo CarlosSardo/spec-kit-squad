@@ -1,7 +1,7 @@
 name: Set up Squad CLI
 description: >-
   Node.js, uv and the Squad CLI (@bradygaster/squad-cli), installed into a
-  cached prefix and added to PATH. Works on Linux, macOS and Windows runners.
+  cached prefix and added to PATH. Works on Linux and Windows runners.
 
 inputs:
   squad-spec:

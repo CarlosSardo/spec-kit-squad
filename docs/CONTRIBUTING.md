@@ -170,9 +170,9 @@ All jobs use Python 3.11, the version Spec Kit requires (`PYTHON_VERSION` in
 
 | Job | Runs on | What it checks |
 | --- | --- | --- |
-| `Unit / <os>` | Linux, macOS, Windows | `tests/unit` (engine, launchers, manifest) with the fake Squad CLI; the engine runs without third-party packages; the bash launcher under `/bin/bash` (3.2 on macOS); on Windows, the PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8) and the `py -3` fallback |
+| `Unit / <os>` | Linux, Windows | `tests/unit` (engine, launchers, manifest) with the fake Squad CLI; the engine runs without third-party packages; on Linux, the bash launcher end to end; on Windows, the PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8) and the `py -3` fallback |
 | `Integration / ubuntu / Squad 2` | Linux | `tests/integration` against the real Squad CLI |
-| `E2E / <os> / Spec Kit <min\|latest> / <sh\|ps>` | Linux (min and latest × sh and ps), macOS (sh, bash 3.2), Windows (ps, Git Bash) | `tests/e2e/run.sh --sdk` against real Spec Kit and Squad CLIs |
+| `E2E / <os> / Spec Kit <min\|latest> / <sh\|ps>` | Linux (min and latest × sh and ps), Windows (ps, Git Bash) | `tests/e2e/run.sh --sdk` against real Spec Kit and Squad CLIs |
 | `CI result` | Linux | Passes only when every blocking job above passed |
 
 `.github/workflows/lint.yml` runs yamllint, markdownlint, ShellCheck,

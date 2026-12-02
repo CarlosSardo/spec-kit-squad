@@ -168,7 +168,7 @@ Unrouted: T016 (fallback: lead) · Domain gaps: none · Next: /speckit-squad-dis
 | Git | any | A GitHub remote is needed for `dispatch`. |
 | Spec Kit `github` extension and the GitHub MCP server | bundled with Spec Kit | Needed only for `dispatch`. The agent uses the MCP `list_issues` and `issue_write` tools. |
 
-Works on Linux, macOS, and Windows, in projects created with either
+Works on Linux and Windows, in projects created with either
 `--script sh` or `--script ps`.
 
 ## Installation
@@ -420,8 +420,8 @@ $E apply-team --plan /tmp/plan.json --yes    # hire + health gate
 ```
 
 The engine is covered by unit tests on Python 3.11 (Spec Kit's minimum) on
-Linux, macOS and Windows, integration tests against the real Squad CLI, and an end-to-end
-suite of about 200 checks against real Spec Kit and Squad CLIs on all three
+Linux and Windows, integration tests against the real Squad CLI, and an end-to-end
+suite of about 200 checks against real Spec Kit and Squad CLIs on both
 operating systems, through both the bash and the PowerShell launchers. See
 [CONTRIBUTING](docs/CONTRIBUTING.md).
 

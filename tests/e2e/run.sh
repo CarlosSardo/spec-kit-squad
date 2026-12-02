@@ -251,7 +251,6 @@ FIXTURE_ROOT=${FIXTURE_DIR:-$REPO_ROOT/tests/fixtures/project}
 check "fixture has specs/ ($FIXTURE_ROOT)" test -d "$FIXTURE_ROOT/specs"
 [[ -d $FIXTURE_ROOT/specs ]] || finish
 list_features() { local d; for d in "$FIXTURE_ROOT"/specs/[0-9]*/; do [[ -d $d ]] && basename "$d"; done | sort; }
-# Bash 3.2 (macOS /bin/bash) has no mapfile: arrays are filled with read loops.
 FEATURES=()
 while IFS= read -r line; do FEATURES+=("$line"); done < <(list_features)
 ACTIVE_FEATURE=${FEATURES[0]}
