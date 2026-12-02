@@ -146,6 +146,20 @@ def test_source_before_target_does_not_hide_target(engine):
     assert task["reference_paths"] == ["backend/src/lib/util.py"]
 
 
+def test_reference_cue_does_not_leak_to_later_target_clause(engine):
+    roster = _roster(engine, ("lead", "lead"), ("api", "backend"), ("web", "frontend"))
+    cfg = {"routing": {"ownership": {"backend/**": "api", "frontend/**": "web", "specs/**": "lead"}}}
+    task = _task(engine, "- [ ] T001 Update backend/api.py based on specs/001/data-model.md and frontend/main.py")
+
+    routed = engine.route_tasks([task], roster, cfg)[0]
+
+    assert routed["paths"] == ["backend/api.py", "frontend/main.py"]
+    assert routed["reference_paths"] == ["specs/001/data-model.md"]
+    assert routed["confidence"] < 1.0 and "ambiguous targets:" in routed["reason"]
+    assert "backend/api.py -> api" in routed["reason"]
+    assert "frontend/main.py -> web" in routed["reason"]
+
+
 def test_reference_only_glob_does_not_create_certain_ownership(engine):
     roster = _roster(engine, ("lead", "lead"), ("web", "frontend"))
     cfg = {"routing": {"ownership": {"specs/**": "lead"}}}

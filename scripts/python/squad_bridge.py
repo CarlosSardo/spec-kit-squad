@@ -1181,12 +1181,14 @@ def task_paths(title: str) -> Tuple[List[str], List[str]]:
     for match in reference_blocks + [m for matches in occurrences.values() for m in matches]:
         context[match.start():match.end()] = " " * (match.end() - match.start())
     context_text = "".join(context)
+    clause_breaks = list(re.finditer(r"[,;.!?\n]|\b(?:and|or|but|then)\b", context_text, re.I))
     for path in paths:
         is_target = False
         for occurrence in occurrences[path]:
             if any(b.start() <= occurrence.start() < b.end() for b in reference_blocks):
                 continue
-            preceding = list(cues.finditer(context_text[:occurrence.start()]))
+            clause_start = max((b.end() for b in clause_breaks if b.end() <= occurrence.start()), default=0)
+            preceding = list(cues.finditer(context_text[clause_start:occurrence.start()]))
             if not preceding or preceding[-1].group().lower() in target_cues:
                 is_target = True
                 break
@@ -1882,21 +1884,24 @@ def constitution_diagnostic(repo_root: Path, entries: List[Dict[str, Any]]) -> D
     path = repo_root / ".specify/memory/constitution.md"
     text = _strip_html_comments(_read_text(path))
     ratified = re.search(r"\*\*Ratified\*\*\s*:\s*(\d{4}-\d{2}-\d{2})\b", text)
+    has_placeholders = bool(re.search(r"\[[A-Z0-9_]+\]", text))
     status = "ratified"
     if not text.strip():
         status = "missing"
-    elif not entries:
+    elif has_placeholders or not entries:
         status = "template"
     elif not ratified:
         status = "unratified"
     affected = sorted(
-        _rel(p, repo_root) for name in ("plan.md", "tasks.md")
-        for p in (repo_root / "specs").glob(f"*/{name}") if p.is_file()
+        _rel(feature_dir / name, repo_root)
+        for feature_dir in list_features(repo_root)
+        for name in ("plan.md", "tasks.md")
+        if (feature_dir / name).is_file()
     )
     return {
         "path": _rel(path, repo_root),
         "status": status,
-        "has_placeholders": bool(re.search(r"\[[A-Z0-9_]+\]", text)),
+        "has_placeholders": has_placeholders,
         "affected_artifacts": affected,
         "review_required": bool(affected),
         "follow_up": ("Run /speckit-analyze where spec/plan/tasks exist; otherwise explicitly reconcile "
@@ -2443,10 +2448,11 @@ def cmd_decisions(ctx: Context, args) -> Dict[str, Any]:
     entries = [dict(e, scope="constitution") for e in extract_constitution(ctx.repo_root)]
     diagnostic = constitution_diagnostic(ctx.repo_root, entries)
     if diagnostic["status"] != "ratified":
+        action = "resolve template placeholders and ratify it" if diagnostic["has_placeholders"] else "ratify it"
         ctx.warnings.append(
-            f"{diagnostic['path']}: constitution is {diagnostic['status']}; ratify it with "
+            f"{diagnostic['path']}: constitution is {diagnostic['status']}; {action} with "
             "/speckit-constitution before syncing principles as approved policy.")
-    elif diagnostic["has_placeholders"]:
+    if diagnostic["has_placeholders"]:
         ctx.warnings.append(f"{diagnostic['path']}: unresolved template placeholders were not imported.")
     if diagnostic["review_required"]:
         ctx.warnings.append(

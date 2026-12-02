@@ -92,6 +92,7 @@ def test_extract_research_dash_and_bold_forms(engine, project):
 
 
 def test_decisions_write_inbox(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad_team(("lead", "lead"))
     code, data = run("decisions", "--write-inbox")
     assert code == 0 and data["ok"] and len(data["entries"]) == 6
@@ -106,6 +107,7 @@ def test_decisions_write_inbox(run, squad_team, project):
 
 
 def test_decisions_compare_merged_entries_and_preserve_unrelated_titles(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad = squad_team(("lead", "lead"))
     run("decisions", "--write-inbox")
     inbox = squad / "decisions" / "inbox"
@@ -128,6 +130,7 @@ def test_decisions_compare_merged_entries_and_preserve_unrelated_titles(run, squ
 def test_decisions_same_title_amendment_requires_approval_and_supersedes(
     run, squad_team, project, merged, field,
 ):
+    _resolve_fixture_constitution(project)
     squad = squad_team(("lead", "lead"))
     title = "I. Test-First (NON-NEGOTIABLE)"
     run("decisions", "--write-inbox", "--only", title)
@@ -177,6 +180,7 @@ def test_decisions_same_title_amendment_requires_approval_and_supersedes(
 
 
 def test_decisions_can_explicitly_revert_to_a_previous_policy(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad = squad_team(("lead", "lead"))
     title = "III. Accessible UI"
     constitution = project / ".specify/memory/constitution.md"
@@ -194,6 +198,7 @@ def test_decisions_can_explicitly_revert_to_a_previous_policy(run, squad_team, p
 
 
 def test_decisions_line_shift_and_wrapped_rationale_are_unchanged(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad = squad_team(("lead", "lead"))
     run("decisions", "--write-inbox")
     inbox = squad / "decisions/inbox"
@@ -210,6 +215,7 @@ def test_decisions_line_shift_and_wrapped_rationale_are_unchanged(run, squad_tea
 
 
 def test_constitution_adopted_after_planning_requires_explicit_review(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad_team(("lead", "lead"))
     constitution = project / ".specify/memory/constitution.md"
     ratified = constitution.read_text(encoding="utf-8")
@@ -238,8 +244,9 @@ def test_decisions_warns_and_does_not_promote_unratified_constitution(run, squad
         constitution.write_text("# Constitution\n\n## Core Principles\n\n### [PRINCIPLE_1_NAME]\n\n"
                                 "[PRINCIPLE_1_DESCRIPTION]\n", encoding="utf-8")
     else:
+        _resolve_fixture_constitution(project)
         constitution.write_text(constitution.read_text(encoding="utf-8").replace(
-            "**Ratified**: 2025-01-15", "**Ratified**: [RATIFICATION_DATE]"), encoding="utf-8")
+            "**Ratified**: 2025-01-15", "**Ratified**: Pending"), encoding="utf-8")
     code, data = run("decisions", "--write-inbox")
     assert code == 0 and data["constitution"]["status"] == status
     assert any(f"constitution is {status}" in w and "ratify" in w for w in data["warnings"])
@@ -247,6 +254,7 @@ def test_decisions_warns_and_does_not_promote_unratified_constitution(run, squad
 
 
 def test_decisions_only_restricts_writes(run, squad_team, project):
+    _resolve_fixture_constitution(project)
     squad_team(("lead", "lead"))
     code, data = run("decisions", "--write-inbox", "--only", "api framework", "--only", "III. Accessible UI",
                      "--only", "Nope")
@@ -286,3 +294,59 @@ def test_decisions_feature_scope(run, project):
     code, every = run("decisions", "--all-features")
     assert code == 0 and len(every["entries"]) == 7
     assert [e["title"] for e in every["entries"] if e["scope"] == "002-smart-tagging"] == ["Tagging model"]
+
+
+def _resolve_fixture_constitution(project):
+    constitution = project / ".specify/memory/constitution.md"
+    text = constitution.read_text(encoding="utf-8")
+    text = text.replace("### [PRINCIPLE_4_NAME]\n\n[PRINCIPLE_4_DESCRIPTION]\n\n", "")
+    constitution.write_text(text, encoding="utf-8")
+
+
+def test_constitution_diagnostics_include_nested_feature_artifacts(run, project):
+    nested_feature = project / "specs/platform/003-nested-feature"
+    nested_feature.mkdir(parents=True)
+    (nested_feature / "plan.md").write_text("# Plan\n", encoding="utf-8")
+    (nested_feature / "tasks.md").write_text("# Tasks\n", encoding="utf-8")
+
+    code, data = run("decisions")
+
+    assert code == 0
+    assert {
+        "specs/platform/003-nested-feature/plan.md",
+        "specs/platform/003-nested-feature/tasks.md",
+    } <= set(data["constitution"]["affected_artifacts"])
+
+
+def test_constitution_placeholders_block_promotion_until_resolved(run, squad_team, project):
+    squad = squad_team(("lead", "lead"))
+    constitution = project / ".specify/memory/constitution.md"
+    _resolve_fixture_constitution(project)
+    text = constitution.read_text(encoding="utf-8")
+    text = text.replace("## Governance", "### [PRINCIPLE_4_NAME]\n\n"
+                        "[PRINCIPLE_4_DESCRIPTION]\n\n## Governance")
+    constitution.write_text(text, encoding="utf-8")
+
+    code, unresolved = run("decisions", "--write-inbox")
+
+    assert code == 0
+    assert "**Ratified**: 2025-01-15" in text
+    assert "I. Test-First (NON-NEGOTIABLE)" in text
+    assert unresolved["constitution"]["has_placeholders"]
+    assert unresolved["constitution"]["status"] == "template"
+    assert any(entry["scope"] == "constitution" for entry in unresolved["entries"])
+    assert any("unresolved template placeholders" in warning for warning in unresolved["warnings"])
+    inbox = squad / "decisions/inbox"
+    assert not list(inbox.glob("speckit-constitution-*.md"))
+
+    text = constitution.read_text(encoding="utf-8")
+    text = text.replace("[PRINCIPLE_4_NAME]", "IV. Operational readiness")
+    text = text.replace("[PRINCIPLE_4_DESCRIPTION]", "Deployments require verified health checks.")
+    constitution.write_text(text, encoding="utf-8")
+
+    code, resolved = run("decisions", "--write-inbox")
+
+    assert code == 0
+    assert resolved["constitution"]["status"] == "ratified"
+    assert not resolved["constitution"]["has_placeholders"]
+    assert list(inbox.glob("speckit-constitution-*.md"))
