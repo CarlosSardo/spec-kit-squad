@@ -354,6 +354,7 @@ check_jq "fresh project: every agent is in add[]" "$PLAN" \
 check_jq "fresh project: no retire candidates" "$PLAN" "($P.retire_candidates // []) | length == 0"
 if [[ -f $FIXTURE_ROOT/expected-roles.txt ]]; then
   while read -r role; do
+    role=${role%$'\r'} # fixtures are CRLF in Windows checkouts
     [[ -n $role ]] || continue
     check_jq "proposal includes expected role '$role'" "$PLAN" "[$P.agents[].role] | index(\$r)" --arg r "$role"
   done <"$FIXTURE_ROOT/expected-roles.txt"
@@ -437,6 +438,7 @@ for f in "${FEATURES[@]}"; do
     --argjson own "$OWNERSHIP_JSON" --argjson roster "$roster_json"
   if [[ -f $FIXTURE_ROOT/expected-routes.tsv ]]; then
     while IFS=$'\t' read -r ef eid eagent; do
+      eagent=${eagent%$'\r'}
       [[ $ef == "$f" ]] || continue
       check_jq "$f: $eid routed to $eagent" "$R" '.tasks[] | select(.id == $i) | .agent == $a' --arg i "$eid" --arg a "$eagent"
     done < <(grep -v '^#' "$FIXTURE_ROOT/expected-routes.tsv")
