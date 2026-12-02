@@ -41,7 +41,7 @@ def test_evidence_is_file_line_and_never_spec_md(engine, project, fake_squad):
 def test_placeholders_and_clarifications_are_ignored(engine, project, fake_squad):
     plan = project / "specs/002-smart-tagging/plan.md"
     plan.write_text(plan.read_text(encoding="utf-8") + "\n## Technical Context\n**Storage**: [e.g., PostgreSQL]\n"
-                    "**Auth**: NEEDS CLARIFICATION: OAuth?\n")
+                    "**Auth**: NEEDS CLARIFICATION: OAuth?\n", encoding="utf-8")
     ev = engine.collect_evidence(project, project / "specs/002-smart-tagging")
     assert not [e for e in ev if e["file"].endswith("plan.md") and e["domain"] in ("data", "security")]
 

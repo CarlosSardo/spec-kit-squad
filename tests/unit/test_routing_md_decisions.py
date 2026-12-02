@@ -110,10 +110,10 @@ def test_decisions_skip_titles_already_merged_by_scribe(run, squad_team, project
     run("decisions", "--write-inbox")
     inbox = squad / "decisions" / "inbox"
     merged = "".join(p.read_text(encoding="utf-8") for p in sorted(inbox.glob("*.md")) if "api-framework" in p.name)
-    (squad / "decisions.md").write_text("# Decisions\n\n## Active Decisions\n\n" + merged)
+    (squad / "decisions.md").write_text("# Decisions\n\n## Active Decisions\n\n" + merged, encoding="utf-8")
     for p in inbox.glob("*framework*"):
         p.unlink()  # Scribe merged + deleted the API file; the frontend one was superseded by the lead's entry
-    (inbox / "lead-frontend.md").write_text("### 2026-01-01: frontend framework\n**What:** React\n")
+    (inbox / "lead-frontend.md").write_text("### 2026-01-01: frontend framework\n**What:** React\n", encoding="utf-8")
     code, data = run("decisions", "--write-inbox")
     assert sorted(data["skipped_existing"]) == ["API framework", "Frontend framework"]
     assert data["written"] == [] and len(data["unchanged"]) == 4
@@ -133,7 +133,7 @@ def test_decisions_only_restricts_writes(run, squad_team, project):
 def test_decisions_same_title_in_two_features_both_written(run, squad_team, project):
     squad_team(("lead", "lead"))
     (project / "specs/002-smart-tagging/research.md").write_text(
-        "# Research\n\n## API framework\n\n- **Decision**: FastAPI worker endpoints\n- **Rationale**: reuse\n")
+        "# Research\n\n## API framework\n\n- **Decision**: FastAPI worker endpoints\n- **Rationale**: reuse\n", encoding="utf-8")
     code, data = run("decisions", "--write-inbox", "--all-features")
     names = [p.rsplit("/", 1)[-1] for p in data["written"]]
     assert {"speckit-001-photo-albums-api-framework.md", "speckit-002-smart-tagging-api-framework.md"} <= set(names)
@@ -142,7 +142,7 @@ def test_decisions_same_title_in_two_features_both_written(run, squad_team, proj
 
 def test_decisions_refuse_inbox_for_non_local_backend(run, squad_team, project):
     squad = squad_team(("lead", "lead"))
-    (squad / "config.json").write_text('{"version": 1, "stateBackend": "git-notes"}')
+    (squad / "config.json").write_text('{"version": 1, "stateBackend": "git-notes"}', encoding="utf-8")
     code, data = run("decisions")
     assert code == 0 and "mcp_guidance" in data and data["state_backend"] == "git-notes"
     code, data = run("decisions", "--write-inbox")

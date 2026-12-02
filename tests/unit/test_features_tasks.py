@@ -27,7 +27,7 @@ def test_resolution_order(engine, project):
 
 def test_feature_json_absolute_path(engine, project):
     target = (project / "specs" / "002-smart-tagging").resolve()
-    (project / ".specify" / "feature.json").write_text('{"feature_directory": "%s"}' % target.as_posix())
+    (project / ".specify" / "feature.json").write_text('{"feature_directory": "%s"}' % target.as_posix(), encoding="utf-8")
     assert engine.resolve_feature(project, None, {}) == (target, ".specify/feature.json")
 
 
@@ -49,7 +49,7 @@ def test_missing_feature_dir_is_an_error(engine, project):
 def test_list_features_includes_nested_scope(engine, project):
     nested = project / "specs" / "mobile" / "003-offline"
     nested.mkdir(parents=True)
-    (nested / "spec.md").write_text("# x\n")
+    (nested / "spec.md").write_text("# x\n", encoding="utf-8")
     names = [p.name for p in engine.list_features(project)]
     assert names == ["001-photo-albums", "002-smart-tagging", "003-offline"]
 

@@ -114,14 +114,14 @@ def test_dispatch_warns_when_copilot_missing(run, squad_team, monkeypatch):
 
 def test_apply_team_skips_unknown_roles_and_bad_names(run, fake_squad, project):
     (project / "plan.json").write_text(json.dumps({"proposal": {"add": [
-        {"name": "lead", "role": "lead"}, {"name": "x", "role": "wizard"}, {"name": "Bad Name", "role": "docs"}]}}))
+        {"name": "lead", "role": "lead"}, {"name": "x", "role": "wizard"}, {"name": "Bad Name", "role": "docs"}]}}), encoding="utf-8")
     code, data = run("apply-team", "--plan", "plan.json", "--yes")
     assert code == 0 and [h["name"] for h in data["hired"]] == ["lead"]
     assert any("wizard" in w for w in data["warnings"]) and any("Bad Name" in w for w in data["warnings"])
 
 
 def test_apply_team_health_gate_exit_2(run, fake_squad, project):
-    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}))
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}), encoding="utf-8")
     code, data = run("apply-team", "--plan", "plan.json", "--yes")
     assert code == 2 and data["ok"] is False and data["health"]["status"] == "fail"
     assert "health" in data["error"]
@@ -132,7 +132,7 @@ def test_apply_team_models_roster_extras_and_retire(run, squad_team, project, mo
     monkeypatch.setenv("SPECKIT_SQUAD_ROSTER_EXTRAS", "rai,bogus")
     monkeypatch.setenv("SPECKIT_SQUAD_MODELS_DEFAULT_MODEL", "claude-sonnet-4.6")
     monkeypatch.setenv("SPECKIT_SQUAD_MODELS_AGENT_OVERRIDES", '{"lead": "claude-opus-4.6"}')
-    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}))
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}), encoding="utf-8")
     code, data = run("apply-team", "--plan", "plan.json", "--yes", "--retire", "ux", "lead", "--retire", "scribe")
     assert code == 0
     assert ["roster", "add", "rai"] in fake_squad() and data["roster_extras"] == ["rai"]
@@ -147,8 +147,8 @@ def test_apply_team_models_roster_extras_and_retire(run, squad_team, project, mo
 
 def test_apply_team_sdk_mode(run, squad_team, project, fake_squad):
     squad_team(("lead", "lead"))
-    (project / "squad.config.ts").write_text("export default {}\n")
-    (project / "plan.json").write_text(json.dumps({"proposal": {"add": [{"name": "qa", "role": "tester"}]}}))
+    (project / "squad.config.ts").write_text("export default {}\n", encoding="utf-8")
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": [{"name": "qa", "role": "tester"}]}}), encoding="utf-8")
     code, data = run("apply-team", "--plan", "plan.json", "--yes")
     assert code == 0 and data["ok"] and data["build"] == {"check": "ok", "build": None}
     assert data["sdk_mode"] and "defineAgent({ name: 'qa', role: 'tester' })" in data["sdk_guidance"]["define_agent"]
@@ -157,8 +157,8 @@ def test_apply_team_sdk_mode(run, squad_team, project, fake_squad):
 
 def test_apply_team_sdk_stale_markdown_is_rebuilt(run, squad_team, project, fake_squad, monkeypatch):
     squad_team(("lead", "lead"))
-    (project / "squad.config.ts").write_text("export default {}\n")
-    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}))
+    (project / "squad.config.ts").write_text("export default {}\n", encoding="utf-8")
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}), encoding="utf-8")
     monkeypatch.setenv("FAKE_SQUAD_BUILD_FAIL", "check")
     code, data = run("apply-team", "--plan", "plan.json", "--yes")
     assert code == 0 and data["build"] == {"check": "failed", "build": "ok"} and ["build"] in fake_squad()
@@ -166,8 +166,8 @@ def test_apply_team_sdk_stale_markdown_is_rebuilt(run, squad_team, project, fake
 
 def test_apply_team_sdk_health_gate_exit_2(run, squad_team, project, fake_squad, monkeypatch):
     squad_team()  # fresh `init --sdk`: no members yet, health fails
-    (project / "squad.config.ts").write_text("const fact-checker = defineAgent({});\n")
-    (project / "plan.json").write_text(json.dumps({"proposal": {"add": [{"name": "lead", "role": "lead"}]}}))
+    (project / "squad.config.ts").write_text("const fact-checker = defineAgent({});\n", encoding="utf-8")
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": [{"name": "lead", "role": "lead"}]}}), encoding="utf-8")
     monkeypatch.setenv("FAKE_SQUAD_BUILD_FAIL", "1")
     code, data = run("apply-team", "--plan", "plan.json", "--yes")
     assert code == 2 and data["ok"] is False and data["health"]["status"] == "fail"

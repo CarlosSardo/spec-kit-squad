@@ -62,7 +62,7 @@ def test_yaml_subset_rejects_bad_indentation(engine):
 
 
 def _write(project, name, text):
-    (project / ".specify" / "extensions" / "squad" / name).write_text(text)
+    (project / ".specify" / "extensions" / "squad" / name).write_text(text, encoding="utf-8")
 
 
 def test_config_layering_defaults_file_local_env(engine, project):
