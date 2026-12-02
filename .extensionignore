@@ -1,19 +1,62 @@
-# Files excluded from the installed copy of this extension.
+# Files excluded from the installed copy of this extension
+# (gitignore syntax; a leading "/" anchors to the repository root).
+# Installed: extension.yml, commands/, scripts/, templates/,
+# squad-config.template.yml, README.md, LICENSE.
 
-# Version control
-.git/
-.gitignore
+# Version control and repo metadata
+/.git/
+/.gitignore
+/.gitattributes
+/.github/
+/.releaserc.json
 
-# Development and CI
-tests/
-.github/
+# This repo's own Squad team and agent tooling (never ship to users)
+/.squad/
+/.ai-team/
+/.mcp.json
+/.copilot/
+/.vscode/
+/.claude/
+/.cursor/
+/.kiro/
+/.codex/
+/.agents/
+/.specify/
+/specs/
+/squad.config.ts
+/package.json
+/package-lock.json
 
-# Documentation source (README.md is kept)
-CONTRIBUTING.md
-docs/
+# Development, docs, and lint configuration (README.md and LICENSE are kept)
+/tests/
+/docs/
+/CONTRIBUTING.md
+/.markdownlint.json
+/.yamllint.yml
+/.editorconfig
+/.pre-commit-config.yaml
+/pytest.ini
+/requirements-dev.txt
+/.scratch*/
 
-# Build artifacts
+# Local, generated, or secret files
+/local-config.yml
+/team-plan.json
+.env
+.env.*
+.DS_Store
+
+# Build and cache artifacts
 __pycache__/
 *.pyc
-dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
 node_modules/
+dist/
+build/
+*.egg-info/
+.coverage
+htmlcov/

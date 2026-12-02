@@ -1,0 +1,182 @@
+import argparse
+
+import pytest
+
+
+def _ctx(engine, project, feature_dir=None):
+    args = argparse.Namespace(repo_root=str(project), feature_dir=feature_dir)
+    return engine.Context(args)
+
+
+def _roles(result):
+    return [a["role"] for a in result["proposal"]["agents"]]
+
+
+def test_infer_union_across_features(engine, project, fake_squad):
+    ctx = _ctx(engine, project)  # active feature is 001 (feature.json)
+    result = engine.infer_team(ctx)
+    roles = _roles(result)
+    assert roles[0] == "lead"
+    # 001 contributes frontend/backend/data/security/tester; 002 contributes ai/devops/docs
+    assert set(roles) == {"lead", "frontend", "backend", "data", "ai", "security", "devops", "tester", "docs"}
+    assert result["features_scanned"] == ["specs/001-photo-albums", "specs/002-smart-tagging"]
+    # constitution-only evidence (WCAG -> designer) never creates an agent
+    assert "designer" not in roles and result["domains"]["designer"] >= 1
+    proposal = result["proposal"]
+    assert [a["name"] for a in proposal["add"]] == [a["name"] for a in proposal["agents"]]
+    assert proposal["keep"] == [] and proposal["retire_candidates"] == []
+    ai = next(a for a in proposal["agents"] if a["role"] == "ai")
+    assert ai["features"] == ["002-smart-tagging"]
+
+
+def test_evidence_is_file_line_and_never_spec_md(engine, project, fake_squad):
+    result = engine.infer_team(_ctx(engine, project))
+    for agent in result["proposal"]["agents"][1:]:
+        assert agent["evidence"], agent
+        for ev in agent["evidence"]:
+            path, line, _ = ev.split(":", 2)
+            assert line.isdigit() and not path.endswith("spec.md")
+
+
+def test_placeholders_and_clarifications_are_ignored(engine, project, fake_squad):
+    plan = project / "specs/002-smart-tagging/plan.md"
+    plan.write_text(plan.read_text(encoding="utf-8") + "\n## Technical Context\n**Storage**: [e.g., PostgreSQL]\n"
+                    "**Auth**: NEEDS CLARIFICATION: OAuth?\n")
+    ev = engine.collect_evidence(project, project / "specs/002-smart-tagging")
+    assert not [e for e in ev if e["file"].endswith("plan.md") and e["domain"] in ("data", "security")]
+
+
+def test_only_roles_listed_by_squad_roles(engine, project, fake_squad, monkeypatch):
+    monkeypatch.setenv("FAKE_SQUAD_ROLES", "lead,frontend,backend,tester")
+    roles = _roles(engine.infer_team(_ctx(engine, project)))
+    assert roles == ["lead", "frontend", "backend", "tester"]
+
+
+def test_keep_and_retire_candidates(engine, project, squad_team):
+    squad_team(("lead", "lead"), ("web", "frontend"), ("ux", "designer"), ("gamer", "game-developer"))
+    proposal = engine.infer_team(_ctx(engine, project))["proposal"]
+    keep = {k["name"] for k in proposal["keep"]}
+    assert {"lead", "web", "gamer"} <= keep
+    assert [r["name"] for r in proposal["retire_candidates"]] == ["ux"]
+    added = {a["role"]: a["name"] for a in proposal["add"]}
+    assert "frontend" not in added and added["backend"] == "backend"
+    # roster agents are reused under their own names
+    assert next(a for a in proposal["agents"] if a["role"] == "frontend")["name"] == "web"
+
+
+def test_name_collision_gets_suffix(engine, project, squad_team):
+    squad_team(("backend", "docs"))  # an agent called "backend" that is a writer
+    added = {a["role"]: a["name"] for a in engine.infer_team(_ctx(engine, project))["proposal"]["add"]}
+    assert added["backend"] == "backend-2" and "docs" not in added
+
+
+# --------------------------------------------------------------------------- routing
+
+
+def _roster(engine, *pairs):
+    return engine.Roster([{"name": n, "role": r, "role_id": r, "status": "active", "kind": "specialist"}
+                          for n, r in pairs])
+
+
+def _task(engine, line):
+    return engine.parse_tasks(line + "\n")[0]
+
+
+CFG = {"routing": {"strategy": "path-first", "unrouted": "lead", "ownership": {}}}
+
+
+def test_routing_priority_ownership_path_keyword(engine):
+    roster = _roster(engine, ("lead", "lead"), ("api", "backend"), ("web", "frontend"), ("qa", "tester"),
+                     ("sec", "security"))
+    cfg = {"routing": {"strategy": "path-first", "unrouted": "lead",
+                       "ownership": {"backend/src/auth/**": "sec", "frontend/**/*.test.tsx": "qa"}}}
+    tasks = [_task(engine, x) for x in (
+        "- [ ] T001 Login in backend/src/auth/login.py",
+        "- [ ] T002 Grid test in frontend/src/components/Grid.test.tsx",
+        "- [ ] T003 Build REST API endpoint for albums in frontend/src/pages/Albums.tsx",
+        "- [ ] T004 Build REST API endpoint for albums",
+        "- [ ] T005 Think about naming",
+    )]
+    routed = {t["id"]: t for t in engine.route_tasks(tasks, roster, cfg)}
+    assert routed["T001"]["agent"] == "sec" and routed["T001"]["confidence"] == 1.0
+    assert routed["T002"]["agent"] == "qa" and routed["T002"]["reason"].startswith("ownership")
+    assert routed["T003"]["agent"] == "web" and routed["T003"]["reason"].startswith("path")
+    assert routed["T004"]["agent"] == "api" and routed["T004"]["reason"].startswith("keyword")
+    assert routed["T005"]["agent"] == "lead" and routed["T005"]["unrouted"]
+
+    cfg["routing"]["strategy"] = "keyword"
+    t3 = engine.route_tasks([tasks[2]], roster, cfg)[0]
+    assert t3["agent"] == "api" and t3["reason"].startswith("keyword")
+
+
+def test_url_routes_do_not_beat_real_paths(engine):
+    roster = _roster(engine, ("lead", "lead"), ("api", "backend"), ("qa", "tester"))
+    tasks = [_task(engine, x) for x in (
+        "- [ ] T011 [P] [US1] Contract test for GET /api/albums in tests/contract/albums.test.ts",
+        "- [ ] T012 [US1] Wire GET /api/v1/albums/ and /backend/routes/ in tests/e2e/albums.spec.ts",
+    )]
+    routed = engine.route_tasks(tasks, roster, CFG)
+    assert [(t["agent"], t["reason"]) for t in routed] == [
+        ("qa", "path: tests/contract/albums.test.ts -> tester"),
+        ("qa", "path: tests/e2e/albums.spec.ts -> tester"),
+    ]
+
+
+def test_fallback_chain_only_routes_to_roster(engine):
+    roster = _roster(engine, ("boss", "lead"), ("full", "fullstack"))
+    cfg = {"routing": {"strategy": "path-first", "unrouted": "docs", "ownership": {"infra/**": "devops"}}}
+    tasks = [_task(engine, x) for x in (
+        "- [ ] T001 Migration in backend/migrations/001.sql",   # data -> backend -> fullstack
+        "- [ ] T002 Bicep in infra/main.bicep",                 # ownership devops -> fallback fullstack
+        "- [ ] T003 Write the user guide in docs/guide.md",     # docs has no fallback -> unrouted
+    )]
+    routed = engine.route_tasks(tasks, roster, cfg)
+    assert [t["agent"] for t in routed] == ["full", "full", "boss"]
+    assert "fallback to fullstack" in routed[0]["reason"] and routed[0]["confidence"] == 0.7
+    assert routed[1]["reason"].startswith("ownership") and "fallback" in routed[1]["reason"]
+    assert routed[2]["unrouted"] and routed[2]["agent"] == "boss"  # unrouted target missing -> lead
+
+
+def test_unrouted_config_target(engine):
+    roster = _roster(engine, ("boss", "lead"), ("qa", "tester"))
+    cfg = {"routing": {"strategy": "path-first", "unrouted": "qa", "ownership": {}}}
+    t = engine.route_tasks([_task(engine, "- [ ] T001 Ponder")], roster, cfg)[0]
+    assert t["agent"] == "qa" and t["unrouted"] and t["confidence"] == 0.2
+
+
+def test_round_robin_skips_lead(engine):
+    roster = _roster(engine, ("boss", "lead"), ("a", "backend"), ("b", "frontend"))
+    cfg = {"routing": {"strategy": "round-robin", "unrouted": "lead", "ownership": {}}}
+    tasks = [_task(engine, f"- [ ] T00{i} Work item") for i in range(1, 5)]
+    assert [t["agent"] for t in engine.route_tasks(tasks, roster, cfg)] == ["a", "b", "a", "b"]
+
+
+def test_empty_roster_routes_to_unrouted_name(engine):
+    t = engine.route_tasks([_task(engine, "- [ ] T001 X in src/a.py")], engine.Roster([]), CFG)[0]
+    assert t["agent"] == "lead" and t["unrouted"]
+
+
+@pytest.mark.parametrize("line,role,fit", [
+    ("- [ ] T001 [P] Contract test in tests/contract/test_a.py", "tester", True),
+    ("- [ ] T002 [P] Document setup in docs/setup.md", "docs", True),
+    ("- [ ] T003 [P] Add AlbumCard in frontend/src/AlbumCard.tsx", "frontend", True),
+    ("- [ ] T004 Add AlbumCard in frontend/src/AlbumCard.tsx", "frontend", False),
+    ("- [ ] T005 [P] Implement OAuth token refresh in src/auth.py", "backend", False),
+    ("- [ ] T006 [P] Write tests for prompts in tests/test_ai.py", "ai", False),
+    ("- [ ] T007 Refactor the architecture of services", "backend", False),
+])
+def test_copilot_fit(engine, line, role, fit):
+    assert engine.copilot_fit(_task(engine, line), role) is fit
+
+
+@pytest.mark.parametrize("pattern,path,match", [
+    ("src/web/**", "src/web/a/b.tsx", True),
+    ("src/web/**", "src/webx/a.tsx", False),
+    ("**/*.sql", "db/m/001.sql", True),
+    ("**/*.sql", "001.sql", True),
+    ("infra/", "infra/main.bicep", True),
+    ("src/*.py", "src/a/b.py", False),
+    ("./docs/*.md", "docs/a.md", True),
+])
+def test_glob_to_regex(engine, pattern, path, match):
+    assert bool(engine.glob_to_regex(pattern).match(path)) is match

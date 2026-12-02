@@ -1,83 +1,50 @@
 ---
-description: "Route open Speckit tasks to the right Squad agents based on capabilities"
+description: "Route tasks.md tasks to Squad agents by path, keyword, and role; write squad-routing.json"
+scripts:
+  sh: scripts/bash/squad-bridge.sh route --json
+  ps: scripts/powershell/squad-bridge.ps1 route --json
+  py: scripts/python/squad_bridge.py route --json
 ---
 
-# Squad Bridge: Route Tasks
+# Squad Bridge: Route
 
-Read open tasks from the Speckit task list and assign each to the most
-appropriate Squad agent using capability matching or round-robin (configured
-in `squad-config.yml`).
-
-This command is also triggered by the `after_tasks` hook.
+Assign every task in the active feature's `tasks.md` to a registered Squad
+agent and write `<feature_dir>/squad-routing.json` (schema
+`speckit-squad-routing/v1`). Routing order: `routing.ownership` globs from the
+config → built-in path heuristics → keywords → `routing.unrouted` (default
+`lead`). Also runs from the `after_tasks` hook.
 
 ## User Input
 
+```text
 $ARGUMENTS
+```
+
+You **MUST** consider the user input before proceeding (if not empty).
+Recognized flags (append to the engine call): `--annotate` (add/update
+`<!-- squad:agent=<name> -->` at the end of each task line in `tasks.md`;
+idempotent), `--feature-dir <path>` (route a feature other than the active one).
+
+## Engine
+
+`{SCRIPT}` runs the bridge engine; append recognized flags from the user input.
+Other subcommands: `.specify/extensions/squad/scripts/bash/squad-bridge.sh <subcommand> --json`
+(PowerShell: `.specify/extensions/squad/scripts/powershell/squad-bridge.ps1 <subcommand> --json`).
+Exit `1` = usage/prerequisite error (show `error` + `hint`, stop).
 
 ## Steps
 
-1. **Verify prerequisites**:
-   - `specs/<id>/tasks.md` exists; if not, tell the user to run
-     `/speckit.tasks` first and stop.
-   - `.squad/` exists; if not, tell the user to run
-     `/speckit.squad.init` first and stop.
-
-2. **Load bridge config** from `.specify/extensions/squad/squad-config.yml`
-   if it exists, otherwise use extension defaults.
-
-3. **Read open tasks** from `specs/<id>/tasks.md`. Parse each task's title,
-   description, and any tags or phase labels.
-
-4. **Load Squad agents** and routing rules from `.squad/` (agents directory
-   and `routing.md`). Only consider agents with `status: active`.
-
-5. **Route each task** using the configured `routing_strategy`:
-
-   **`capability-match`** (default):
-   - Extract domain keywords from the task title and description
-   - Match against agent capabilities using the routing rules in `.squad/routing.md`
-   - If multiple agents match, prefer the one with the highest capability level
-     for the matched domain
-   - If no agent matches, assign to coordinator and flag for manual review
-
-   **`round-robin`**:
-   - Assign tasks to active agents in a rotating sequence
-   - Track assignment counts to ensure even distribution
-
-6. **Determine model tier** for each task:
-   - Tasks involving architecture decisions, complex algorithms, or spec
-     interpretation → `full` tier
-   - Standard feature implementation → `standard` tier
-   - Boilerplate, scaffolding, documentation → `lightweight` tier
-
-7. **Output a routing table**:
-
-   ```
-   Task Routing Summary
-   ─────────────────────────────────────────────────────────────────────
-   Task                                  Agent               Tier
-   ─────────────────────────────────────────────────────────────────────
-   Design REST API endpoints             backend-engineer    full
-   Implement JWT authentication          backend-engineer    standard
-   Build login form component            frontend-engineer   standard
-   Write unit tests for auth service     qa-engineer         standard
-   Set up GitHub Actions CI pipeline     devops-engineer     standard
-   Add README and API docs               ⚠️ coordinator      lightweight
-   ─────────────────────────────────────────────────────────────────────
-   Routed: 5 / 6   Unrouted (needs review): 1
-   ```
-
-8. **Update `.squad/routing.md`** with any new routing patterns inferred
-   from this task batch that aren't already covered.
-
-9. If `$ARGUMENTS` contains `--update-tasks`, annotate `specs/<id>/tasks.md`
-   with agent assignments as metadata comments (e.g.,
-   `<!-- squad:agent=backend-engineer tier=standard -->`).
-
-## Notes
-
-- Unrouted tasks (flagged with ⚠️) mean no active agent has a matching
-  capability. Consider running `/speckit.squad.generate` if the spec has
-  expanded, or manually add an agent with `squad` commands.
-- This command does not start or trigger any Squad sessions — it only
-  produces routing assignments. Use `squad` directly to begin work.
+1. **Route**: run `{SCRIPT}` (plus flags) from the repo root and parse the JSON.
+   - No `tasks.md` → tell the user to run `__SPECKIT_COMMAND_TASKS__` first; stop.
+   - No `.squad/` → tell the user to run `__SPECKIT_COMMAND_SQUAD_INIT__` first; stop.
+2. **Summarize** `tasks[]` grouped by `agent` (Agent | Open | Done | Parallel `[P]` |
+   Copilot-fit), then list low-`confidence` and fallback-routed tasks with their
+   `reason` so the user can correct them.
+3. **Gaps**: if many tasks fell back to `routing.unrouted`, or a path area has no
+   specialist, suggest `__SPECKIT_COMMAND_SQUAD_SYNC__` (hire) or a
+   `routing.ownership` glob in `.specify/extensions/squad/squad-config.yml`, then
+   re-run this command. Do not invent agents that are not on the roster.
+4. **Report** the routing file path, `summary` counts, and whether `tasks.md` was
+   annotated. Next: `__SPECKIT_COMMAND_SQUAD_DISPATCH__` to create/label GitHub
+   issues for Squad, or `copilot --agent squad` and ask the team to work the
+   routed tasks (agents read `squad-routing.json` via the `speckit-workflow` skill).

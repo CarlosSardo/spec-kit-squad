@@ -1,33 +1,49 @@
-# Squad Bridge Configuration
-# Copy this file to .specify/extensions/squad/squad-config.yml and customize.
-# This file can be committed. DO NOT commit squad-config.local.yml (for secrets/overrides).
+# Squad Bridge configuration (spec-kit-squad v2)
+#
+# Installed at .specify/extensions/squad/squad-config.yml (safe to commit).
+# Precedence (lowest -> highest):
+#   1. this file
+#   2. .specify/extensions/squad/local-config.yml   (machine-specific, gitignore it)
+#   3. environment variables SPECKIT_SQUAD_<KEY>, where "_" separates nested keys
+#      under `squad:`, e.g. SPECKIT_SQUAD_ROUTING_STRATEGY=keyword sets routing.strategy
+#
+# The bridge never hand-edits Squad's roster: agents are added with `squad hire`,
+# optional built-ins with `squad roster add`, and every apply ends with
+# `squad health --json`.
 
 squad:
-  # Model to use when generating agent definitions.
-  # Options: claude-opus-4, claude-sonnet-4, claude-haiku-4.5, gpt-4.1, gpt-4.1-mini
-  agent_model: "claude-sonnet-4"
+  # Agent host passed to `squad init --client`.
+  # auto => derived from the Spec Kit integration (copilot, claude, cursor, codex, opencode, kiro, ...)
+  client: auto
 
-  # How tasks are routed to agents.
-  # "capability-match" - match task keywords to agent capabilities (recommended)
-  # "round-robin"      - distribute tasks evenly across all active agents
-  routing_strategy: "capability-match"
+  # Optional Squad built-ins to opt into via `squad roster add` (rai, fact-checker).
+  roster_extras: []
 
-  # Path to the Squad root directory relative to the project root.
-  squad_root: ".squad"
+  # false => `squad init --no-workflows` (skip Squad's GitHub Actions workflows).
+  init_workflows: true
 
-  # When true, agent definitions are regenerated automatically after /speckit.specify.
-  # Requires the after_specify hook to be enabled (non-optional).
-  auto_generate: false
+  routing:
+    # path-first: config ownership globs -> built-in path heuristics -> keywords -> fallback
+    # keyword:    keywords before path heuristics
+    # round-robin: spread tasks evenly across registered agents
+    strategy: path-first
+    # Agent (role id) that receives tasks nothing else matches.
+    unrouted: lead
+    # Explicit path ownership; the first matching glob wins. Values are agent names.
+    ownership: {}
+    #   "src/web/**": frontend
+    #   "src/api/**": backend
+    #   "infra/**": devops
 
-  # Model tier assignments used when generating routing rules.
-  # Tasks with higher complexity get routed to more capable models.
-  # Tiers match Squad's routing tiers: full, standard, lightweight, direct.
-  model_tiers:
-    full: "claude-opus-4"
-    standard: "claude-sonnet-4"
-    lightweight: "claude-haiku-4.5"
+  dispatch:
+    # true => add the squad:copilot label to copilot-fit tasks when @copilot is on
+    # the roster (enable it with `squad copilot`).
+    copilot: false
 
-  # Default capability level assigned to generated agents when the spec
-  # doesn't provide enough signal to infer a more specific level.
-  # Options: expert, proficient, basic
-  default_capability_level: "proficient"
+  # Optional model settings merged into .squad/config.json (only keys you set).
+  models: {}
+  #   default_model: claude-sonnet-4.6        # -> defaultModel
+  #   model_profile: balanced                 # -> modelProfile (quality-first, balanced, economy)
+  #   agent_overrides: { lead: claude-opus-4.6 }        # -> agentModelOverrides
+  #   reasoning_effort: medium                # -> defaultReasoningEffort
+  #   agent_reasoning_overrides: { lead: high }         # -> agentReasoningEffortOverrides

@@ -1,0 +1,13 @@
+openapi: 3.1.0
+info:
+  title: Albums API
+  version: 0.1.0
+paths:
+  /api/albums:
+    get:
+      summary: List albums ordered by position
+      security:
+        - oauth2: []
+      responses:
+        "200":
+          description: Albums

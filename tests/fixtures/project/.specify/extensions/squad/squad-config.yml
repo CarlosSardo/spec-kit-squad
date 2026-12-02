@@ -1,0 +1,13 @@
+# Fixture config (squad: root key, as installed from squad-config.template.yml)
+squad:
+  client: auto
+  roster_extras: []
+  init_workflows: false   # keep the fixture free of GitHub workflows
+  routing:
+    strategy: path-first
+    unrouted: lead
+    ownership:
+      "backend/src/auth/**": security
+  dispatch:
+    copilot: false
+  models: {}

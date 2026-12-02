@@ -7,13 +7,28 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    # Weekly: catch new Spec Kit releases ("minimum = latest" policy).
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SPECKIT_MIN_REF: v1.4.6
+  SQUAD_CLI_SPEC: "@bradygaster/squad-cli@^2"
 
 jobs:
   validate-manifest:
     name: Validate Manifest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install yq
         run: |
@@ -33,50 +48,316 @@ jobs:
               echo "✅ $field: $value"
             fi
           }
-          check "extension.id"          "$(yq '.extension.id'          extension.yml)"
-          check "extension.name"        "$(yq '.extension.name'        extension.yml)"
-          check "extension.version"     "$(yq '.extension.version'     extension.yml)"
-          check "extension.author"      "$(yq '.extension.author'      extension.yml)"
-          check "extension.repository"  "$(yq '.extension.repository'  extension.yml)"
-          check "extension.license"     "$(yq '.extension.license'     extension.yml)"
-          check "schema_version"        "$(yq '.schema_version'        extension.yml)"
+          check "schema_version"            "$(yq '.schema_version'            extension.yml)"
+          check "extension.id"              "$(yq '.extension.id'              extension.yml)"
+          check "extension.name"            "$(yq '.extension.name'            extension.yml)"
+          check "extension.version"         "$(yq '.extension.version'         extension.yml)"
+          check "extension.description"     "$(yq '.extension.description'     extension.yml)"
+          check "extension.author"          "$(yq '.extension.author'          extension.yml)"
+          check "extension.repository"      "$(yq '.extension.repository'      extension.yml)"
+          check "extension.license"         "$(yq '.extension.license'         extension.yml)"
+          check "requires.speckit_version"  "$(yq '.requires.speckit_version'  extension.yml)"
           exit $errors
 
-      - name: Check command files exist on disk
+      - name: Check versions (semver, Spec Kit minimum, Squad v2)
+        run: |
+          errors=0
+          version=$(yq '.extension.version' extension.yml)
+          if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "✅ version $version"; else echo "❌ version '$version' is not semver"; errors=$((errors + 1)); fi
+          speckit=$(yq '.requires.speckit_version' extension.yml)
+          if [ "$speckit" = ">=${SPECKIT_MIN_REF#v}" ]; then
+            echo "✅ requires.speckit_version $speckit matches CI minimum $SPECKIT_MIN_REF"
+          else
+            echo "❌ requires.speckit_version '$speckit' != '>=${SPECKIT_MIN_REF#v}' (update SPECKIT_MIN_REF in test.yml too)"
+            errors=$((errors + 1))
+          fi
+          squad=$(yq '.requires.tools[] | select(.name == "squad" or .name == "@bradygaster/squad-cli") | .version' extension.yml)
+          if [[ $squad =~ ^\>=2\. ]]; then echo "✅ squad CLI $squad"; else echo "❌ squad CLI requirement '$squad' must be >=2.x"; errors=$((errors + 1)); fi
+          exit $errors
+
+      - name: Check commands, aliases, and hooks
+        run: |
+          errors=0
+          id=$(yq '.extension.id' extension.yml)
+          names=$(yq '.provides.commands[] | (.name, (.aliases // [])[])' extension.yml)
+          while IFS= read -r name; do
+            if [[ $name =~ ^speckit\.${id}\.[a-z][a-z0-9-]*$ ]]; then echo "✅ command name $name"; else echo "❌ command name '$name' must match speckit.${id}.<cmd>"; errors=$((errors + 1)); fi
+          done <<<"$names"
+          dupes=$(sort <<<"$names" | uniq -d)
+          if [ -n "$dupes" ]; then echo "❌ duplicate command names/aliases: $dupes"; errors=$((errors + 1)); fi
+          for cmd in init sync route dispatch decisions status; do
+            if grep -qx "speckit.${id}.${cmd}" <<<"$names"; then echo "✅ provides speckit.${id}.${cmd}"; else echo "❌ missing command speckit.${id}.${cmd}"; errors=$((errors + 1)); fi
+          done
+          while IFS=$'\t' read -r event cmd; do
+            if grep -qxF "$cmd" <<<"$names"; then echo "✅ hook $event -> $cmd"; else echo "❌ hook $event references unknown command $cmd"; errors=$((errors + 1)); fi
+          done < <(yq '.hooks | to_entries[] | .key as $k | [.value] | flatten | .[] | [$k, .command] | @tsv' extension.yml)
+          exit $errors
+
+      - name: Check command, script, and config files exist on disk
         run: |
           errors=0
           while IFS= read -r file; do
-            if [ -f "$file" ]; then
-              echo "✅ $file"
-            else
-              echo "❌ Missing command file: $file"
-              errors=$((errors + 1))
-            fi
-          done < <(yq '.provides.commands[].file' extension.yml)
+            [ -n "$file" ] || continue
+            if [ -f "$file" ]; then echo "✅ $file"; else echo "❌ Missing file: $file"; errors=$((errors + 1)); fi
+          done < <(yq '.provides.commands[].file, (.provides.scripts // [])[].file, .provides.config[].template' extension.yml)
+          for file in templates/skills/speckit-workflow/SKILL.md .extensionignore; do
+            if [ -f "$file" ]; then echo "✅ $file"; else echo "❌ Missing file: $file"; errors=$((errors + 1)); fi
+          done
           exit $errors
 
-      - name: Check config template files exist on disk
-        run: |
-          errors=0
-          while IFS= read -r template; do
-            if [ -f "$template" ]; then
-              echo "✅ $template"
-            else
-              echo "❌ Missing template file: $template"
-              errors=$((errors + 1))
-            fi
-          done < <(yq '.provides.config[].template' extension.yml)
-          exit $errors
-
-      - name: Check command file frontmatter
+      - name: Check command frontmatter and script references
         run: |
           errors=0
           while IFS= read -r file; do
-            if ! head -5 "$file" | grep -q "^description:"; then
+            front=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } NR > 1 { print }' "$file")
+            if grep -q '^description:' <<<"$front"; then
+              echo "✅ frontmatter description: $file"
+            else
               echo "❌ Missing frontmatter description in: $file"
               errors=$((errors + 1))
-            else
-              echo "✅ frontmatter ok: $file"
+            fi
+            # scripts: {sh: <path> args, ps: <path> args} must point at shipped files
+            while IFS= read -r ref; do
+              [ -n "$ref" ] || continue
+              if [ -f "$ref" ]; then echo "   ✅ script $ref"; else echo "   ❌ $file references missing script $ref"; errors=$((errors + 1)); fi
+            done < <(printf '%s\n' "$front" | yq '.scripts // {} | .[] | split(" ") | .[0]')
+            if grep -q '{SCRIPT}' "$file" && ! grep -q '^scripts:' <<<"$front"; then
+              echo "   ❌ $file uses {SCRIPT} without a scripts: frontmatter block"
+              errors=$((errors + 1))
             fi
           done < <(yq '.provides.commands[].file' extension.yml)
           exit $errors
+
+      - name: Check .extensionignore keeps dev-only files out of installs
+        run: |
+          errors=0
+          # Accepts "name", "name/", "/name", "/name/".
+          ignored() { local re=${1%/}; re=${re//./\\.}; grep -qE "^/?${re}/?$" .extensionignore; }
+          for entry in .git/ tests/ .github/ .squad/ .mcp.json .copilot/ .vscode/ .releaserc.json; do
+            if ignored "$entry"; then
+              echo "✅ ignores $entry"
+            else
+              echo "❌ .extensionignore does not exclude $entry"
+              errors=$((errors + 1))
+            fi
+          done
+          for entry in scripts/ templates/ commands/; do
+            if ignored "$entry"; then echo "❌ .extensionignore must not exclude $entry"; errors=$((errors + 1)); fi
+          done
+          exit $errors
+
+  unit-tests:
+    name: Unit tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Engine imports without third-party packages
+        run: uv run --no-project --python "${{ matrix.python-version }}" python scripts/python/squad_bridge.py --help
+
+      - name: pytest
+        run: uv run --no-project --python "${{ matrix.python-version }}" --with pytest python -m pytest tests/unit -q
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: shellcheck scripts/bash and tests/e2e
+        run: |
+          shellcheck --version
+          mapfile -t files < <(find scripts/bash tests/e2e -type f -name '*.sh' -not -path '*/.work/*' | sort)
+          printf 'checking %s\n' "${files[@]}"
+          shellcheck -x "${files[@]}"
+
+  psscriptanalyzer:
+    name: PSScriptAnalyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint scripts/powershell
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $issues = Invoke-ScriptAnalyzer -Path scripts/powershell -Recurse -Severity Warning,Error
+          $issues | Format-Table -AutoSize | Out-String -Width 200
+          if ($issues) { exit 1 }
+
+  windows:
+    name: Windows (Python ${{ matrix.python-version }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.13"]
+    env:
+      # The fake Squad CLI keeps this job independent of npm and network access.
+      SQUAD_CLI: ${{ github.workspace }}\tests\unit\fake_squad.py
+    steps:
+      # Default core.autocrlf=true: fixtures are checked out with CRLF line endings, as for Windows users.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Unit tests (includes the pwsh launcher under a legacy code page)
+        run: |
+          python -m pip install --quiet -r requirements-dev.txt
+          python -m pytest tests/unit -q
+
+      - name: Launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8 output)
+        run: |
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $ps1 = (Resolve-Path scripts/powershell/squad-bridge.ps1).Path
+          $proj = Join-Path $env:RUNNER_TEMP 'fixture project'
+          Copy-Item -Recurse tests/fixtures/project $proj
+          $marker = "caf$([char]0xE9) $([char]0x2713)"
+          Add-Content -Encoding utf8 -Path (Join-Path $proj 'specs/001-photo-albums/plan.md') -Value "`n## Technical Context`n**Storage**: PostgreSQL $marker"
+          Push-Location $proj
+          foreach ($shell in 'pwsh', 'powershell') {
+            foreach ($cmd in 'context', 'infer-team', 'route', 'status') {
+              $out = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $cmd --json) -join "`n"
+              if ($LASTEXITCODE -ne 0) { throw "$shell ${cmd}: exit $LASTEXITCODE`n$out" }
+              $data = $out | ConvertFrom-Json
+              if (-not $data.ok) { throw "$shell ${cmd}: ok=false`n$out" }
+              if ($cmd -eq 'infer-team' -and -not $out.Contains($marker)) { throw "$shell ${cmd}: non-ASCII evidence was mangled`n$out" }
+              "$shell $cmd ok"
+            }
+          }
+          Pop-Location
+
+      - name: Launcher falls back to `py -3` when python and python3 are not on PATH
+        run: |
+          $ps1 = (Resolve-Path scripts/powershell/squad-bridge.ps1).Path
+          $env:PATH = ($env:PATH -split ';' | Where-Object {
+            $_ -and -not (Test-Path (Join-Path $_ 'python.exe')) -and -not (Test-Path (Join-Path $_ 'python3.exe'))
+          }) -join ';'
+          if (Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue) { throw 'python is still on PATH' }
+          py -3 --version
+          if ($LASTEXITCODE -ne 0) { throw 'py -3 is not available' }
+          Push-Location tests/fixtures/project
+          $out = (pwsh -NoProfile -NonInteractive -File $ps1 context --json) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or -not ($out | ConvertFrom-Json).ok) { throw "context via py -3 failed`n$out" }
+          'context via py -3 ok'
+          Pop-Location
+
+  integration:
+    name: Integration (real Squad CLI)
+    runs-on: ubuntu-latest
+    needs: [validate-manifest]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@v10.4.1
+
+      - name: Install Squad CLI
+        run: |
+          npm install -g "$SQUAD_CLI_SPEC"
+          squad --version
+
+      - name: pytest tests/integration
+        run: uv run --no-project --with-requirements requirements-dev.txt python -m pytest tests/integration -q
+
+  e2e:
+    name: E2E (Spec Kit ${{ matrix.speckit-ref }}, ${{ matrix.script-type }}, Squad 2)
+    runs-on: ubuntu-latest
+    needs: [validate-manifest]
+    strategy:
+      fail-fast: false
+      matrix:
+        speckit-ref: [v1.4.6]
+        # ps runs the engine through scripts/powershell (pwsh is preinstalled on ubuntu runners).
+        script-type: [sh, ps]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@v10.4.1
+
+      - name: Install Squad CLI
+        run: |
+          npm install -g "$SQUAD_CLI_SPEC"
+          squad --version
+
+      - name: Run tests/e2e/run.sh
+        env:
+          SPECKIT_REF: ${{ matrix.speckit-ref }}
+          SCRIPT_TYPE: ${{ matrix.script-type }}
+          E2E_TMPDIR: ${{ runner.temp }}
+        run: tests/e2e/run.sh --keep --sdk
+
+      - name: Upload work directory
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.speckit-ref }}-${{ matrix.script-type }}
+          path: ${{ runner.temp }}/speckit-squad-e2e.*
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  latest-speckit:
+    name: E2E (latest Spec Kit release)
+    runs-on: ubuntu-latest
+    needs: [validate-manifest]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@v10.4.1
+
+      - name: Resolve latest Spec Kit release tag
+        id: speckit
+        run: |
+          latest=$(git ls-remote --tags --refs https://github.com/github/spec-kit.git 'v*' \
+            | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          [ -n "$latest" ] || { echo "::error::could not resolve the latest Spec Kit tag"; exit 1; }
+          echo "ref=$latest" >>"$GITHUB_OUTPUT"
+          echo "Latest Spec Kit release: $latest (CI minimum: $SPECKIT_MIN_REF)"
+          if [ "$latest" != "$SPECKIT_MIN_REF" ]; then
+            echo "::warning::Spec Kit $latest is out; policy is minimum = latest. Bump requires.speckit_version in extension.yml and SPECKIT_MIN_REF in test.yml."
+          fi
+
+      - name: Install Squad CLI
+        run: |
+          npm install -g "$SQUAD_CLI_SPEC"
+          squad --version
+
+      - name: Run tests/e2e/run.sh
+        env:
+          SPECKIT_REF: ${{ steps.speckit.outputs.ref }}
+          E2E_TMPDIR: ${{ runner.temp }}
+        run: tests/e2e/run.sh --keep
+
+      - name: Upload work directory
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-latest-speckit
+          path: ${{ runner.temp }}/speckit-squad-e2e.*
+          include-hidden-files: true
+          if-no-files-found: ignore

@@ -1,0 +1,11 @@
+# feature	task	agent (checked by tests/e2e/run.sh)
+001-photo-albums	T004	data
+001-photo-albums	T005	security
+001-photo-albums	T007	tester
+001-photo-albums	T009	backend
+001-photo-albums	T012	frontend
+001-photo-albums	T015	docs
+001-photo-albums	T016	lead
+002-smart-tagging	T001	devops
+002-smart-tagging	T005	ai
+002-smart-tagging	T008	docs

@@ -1,0 +1,7 @@
+lead
+frontend
+backend
+data
+tester
+ai
+devops

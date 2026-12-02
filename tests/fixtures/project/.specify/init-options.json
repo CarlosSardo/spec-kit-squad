@@ -1,0 +1,10 @@
+{
+  "ai": "claude",
+  "integration": "claude",
+  "here": true,
+  "script": "sh",
+  "feature_numbering": "sequential",
+  "speckit_version": "1.4.6",
+  "allow_symlinks": false,
+  "ai_skills": true
+}

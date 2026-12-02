@@ -3,71 +3,126 @@ schema_version: "1.0"
 extension:
   id: "squad"
   name: "Squad Bridge"
-  version: "1.3.0"
-  description: "Bootstrap and synchronize a Squad agent team from your Speckit spec and tasks."
+  version: "2.0.0"
+  description: "Turn Spec Kit plans and tasks into a Squad v2 AI team: hire agents, route tasks, label issues, and sync decisions."
   author: "jwill824"
   repository: "https://github.com/jwill824/spec-kit-squad"
   documentation: "https://github.com/jwill824/spec-kit-squad/blob/main/README.md"
   changelog: "https://github.com/jwill824/spec-kit-squad/blob/main/docs/CHANGELOG.md"
   license: "MIT"
   homepage: "https://github.com/jwill824/spec-kit-squad"
+  category: "integration"
+  effect: "read-write"
 
 requires:
-  speckit_version: ">=0.8.11"
+  speckit_version: ">=1.4.6"
   tools:
-    - name: "@bradygaster/squad-cli"
-      version: ">=0.9.4"
+    - name: "squad"
+      version: ">=2.0.0"
       required: true
+      description: "Squad CLI (@bradygaster/squad-cli): init, hire, roster, health, build"
+      install_url: "https://www.npmjs.com/package/@bradygaster/squad-cli"
+    - name: "python3"
+      version: ">=3.9"
+      required: true
+      description: "Runs the bridge engine (stdlib only; 'python' is accepted on Windows)"
+    - name: "git"
+      required: true
+      description: "Squad state and the GitHub remote used by dispatch"
+    - name: "github-mcp-server"
+      required: false
+      description: "list_issues / issue_write for speckit.squad.dispatch (via the github extension)"
+      install_url: "https://github.com/github/github-mcp-server"
+  # Informational only: Spec Kit documents requires.commands but does not
+  # enforce it. speckit.squad.dispatch needs the bundled github extension:
+  #   specify extension add github
   commands:
-    - "speckit.specify"
+    - "speckit.plan"
     - "speckit.tasks"
+    - "speckit.github.taskstoissues"
 
 provides:
   commands:
     - name: "speckit.squad.init"
       file: "commands/init.md"
-      description: "Initialize a Squad team from the current spec"
+      description: "Check prerequisites, initialize Squad for this host, hire the inferred team, install the speckit-workflow skill, gate on health"
 
-    - name: "speckit.squad.generate"
-      file: "commands/generate.md"
-      description: "Re-generate Squad agent definitions as your spec evolves"
+    - name: "speckit.squad.sync"
+      file: "commands/sync.md"
+      description: "Re-infer the team from all features' plans and apply confirmed hires/retirements through the squad CLI"
+      aliases:
+        - "speckit.squad.generate"
 
     - name: "speckit.squad.route"
       file: "commands/route.md"
-      description: "Route open Speckit tasks to the right Squad agents"
+      description: "Route tasks.md tasks to Squad agents by path, keyword, and role; write squad-routing.json"
+
+    - name: "speckit.squad.dispatch"
+      file: "commands/dispatch.md"
+      description: "Hand routed tasks to Squad: ensure T### issues exist (github extension) and label them squad / squad:<agent>"
+
+    - name: "speckit.squad.decisions"
+      file: "commands/decisions.md"
+      description: "Sync constitution principles and research decisions into Squad governed memory"
 
     - name: "speckit.squad.status"
       file: "commands/status.md"
-      description: "Show alignment between your spec, tasks, and squad"
+      description: "Show Squad health, per-agent task progress, unrouted tasks, domain gaps, and next steps"
+
+  scripts:
+    - name: "squad-bridge"
+      file: "scripts/python/squad_bridge.py"
+      description: "Bridge engine (context, infer-team, apply-team, route, dispatch-plan, decisions, status)"
+      runtimes: ["python"]
+    - name: "squad-bridge-sh"
+      file: "scripts/bash/squad-bridge.sh"
+      description: "POSIX wrapper that locates python3 and forwards to the engine"
+      runtimes: ["bash"]
+    - name: "squad-bridge-ps"
+      file: "scripts/powershell/squad-bridge.ps1"
+      description: "PowerShell wrapper that locates python and forwards to the engine"
+      runtimes: ["powershell"]
 
   config:
     - name: "squad-config.yml"
       template: "squad-config.template.yml"
-      description: "Squad bridge configuration"
+      description: "Squad bridge configuration (overrides: local-config.yml, SPECKIT_SQUAD_* env vars)"
       required: false
 
 hooks:
-  after_specify:
-    command: "speckit.squad.generate"
+  after_constitution:
+    command: "speckit.squad.decisions"
     optional: true
-    prompt: "Spec updated — regenerate Squad agent definitions?"
-    description: "Keeps Squad agents aligned as the spec evolves"
+    prompt: "Constitution updated — sync its principles into Squad governed memory?"
+    description: "Keeps Squad policies aligned with the project constitution"
+
+  after_plan:
+    command: "speckit.squad.sync"
+    optional: true
+    prompt: "Plan ready — sync the Squad team with the plan's technical domains?"
+    description: "Hires missing specialists for the plan's stack via the squad CLI"
 
   after_tasks:
     command: "speckit.squad.route"
     optional: true
     prompt: "Tasks generated — route them to Squad agents?"
-    description: "Distributes new tasks to the right agents automatically"
+    description: "Assigns each task to an agent and writes squad-routing.json"
+
+  after_taskstoissues:
+    command: "speckit.squad.dispatch"
+    optional: true
+    prompt: "Issues created — label them for the Squad agents (squad:<agent>)?"
+    description: "Applies squad / squad:<agent> labels so Ralph and the Squad workflows pick them up"
+
+  after_converge:
+    command: "speckit.squad.status"
+    optional: true
+    prompt: "Show Squad team status and task progress?"
+    description: "Reports health, per-agent progress, and next steps"
 
 tags:
   - "multi-agent"
   - "agents"
   - "orchestration"
-  - "process"
   - "integration"
-
-defaults:
-  squad:
-    auto_generate: false
-    agent_model: "claude-sonnet-4"
-    routing_strategy: "capability-match"
+  - "github"

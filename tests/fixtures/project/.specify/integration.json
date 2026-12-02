@@ -1,0 +1,8 @@
+{
+  "version": "1.4.6",
+  "integration_state_schema": 1,
+  "installed_integrations": ["claude"],
+  "integration_settings": {"claude": {"script": "sh"}},
+  "integration": "claude",
+  "default_integration": "claude"
+}

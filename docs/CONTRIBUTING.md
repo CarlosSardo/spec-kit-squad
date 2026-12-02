@@ -1,105 +1,227 @@
 # Contributing to spec-kit-squad
 
-## Getting Started
+## Prerequisites
 
-1. Fork the repository
-2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/spec-kit-squad.git`
-3. Create a feature branch: `git checkout -b feat/my-change`
+- Python 3.9 or later (the engine uses only the standard library; PyYAML is optional)
+- [Spec Kit](https://github.github.io/spec-kit/), latest release (`>=1.4.6`)
+- [Squad CLI](https://github.com/github/squad) `>=2.0.0`: `npm i -g @bradygaster/squad-cli`
+- Bash. PowerShell 7 (`pwsh`) is needed only to test the `.ps1` wrapper (`run.sh --ps`).
 
-## Development
-
-Install spec-kit and test the extension locally:
+To try the latest Spec Kit without changing your global install:
 
 ```bash
-# In a spec-kit project
-specify extension add squad --dev /path/to/spec-kit-squad
-
-# Verify it's installed
-specify extension list
-
-# Test a command (in Claude Code)
-# /speckit.squad.status
+uvx --from git+https://github.com/github/spec-kit.git@v1.4.6 specify version
 ```
 
-## Commit Convention
+## Development setup
 
-This repository uses [Conventional Commits](https://www.conventionalcommits.org/)
-for automated versioning. The CI action reads commit messages to determine the
-next semantic version:
+1. Fork and clone the repository, then create a branch:
+   `git checkout -b feat/my-change`.
+2. Install your checkout into a scratch Spec Kit project:
 
-| Prefix | Version bump | Example |
-| --- | --- | --- |
-| `feat:` | minor | `feat: add domain filtering to generate` |
-| `fix:` | patch | `fix: handle missing tasks.md gracefully` |
-| `docs:` | patch | `docs: improve route command examples` |
-| `BREAKING CHANGE:` (footer) | major | Any commit with this in the footer |
+   ```bash
+   mkdir ../sk-sandbox && cd ../sk-sandbox
+   git init
+   specify init . --integration copilot
+   specify extension add github
+   specify extension add --dev ../spec-kit-squad
+   specify extension list
+   ```
 
-## File Structure
+3. Exercise the engine directly:
 
-```
+   ```bash
+   python3 .specify/extensions/squad/scripts/python/squad_bridge.py context --json
+   ```
+
+   After you edit the extension, re-run `specify extension add --dev ... --force`
+   to refresh the installed copy.
+
+## Repository layout
+
+```text
 spec-kit-squad/
-├── extension.yml                  # Extension manifest — source of truth
-├── squad-config.template.yml      # Config template installed with the extension
-├── commands/
-│   ├── init.md                    # /speckit.squad.init
-│   ├── generate.md                # /speckit.squad.generate
-│   ├── route.md                   # /speckit.squad.route
-│   └── status.md                  # /speckit.squad.status
-├── docs/                          # Developer docs (not installed with extension)
-│   ├── README.md                  # Developer architecture reference
-│   ├── CONTRIBUTING.md            # ← this file
-│   └── CHANGELOG.md               # Version history
-├── .github/
-│   ├── scripts/
-│   │   └── build-catalog-submission.py  # Jinja2 renderer: extension.yml → issue body
-│   ├── templates/
-│   │   └── catalog-submission.md.j2     # Jinja2 template for spec-kit catalog issue
-│   └── workflows/                 # CI (not installed with extension)
-├── README.md                      # User-facing docs
-└── LICENSE
+├── extension.yml                 # Manifest: commands, aliases, hooks, requirements
+├── squad-config.template.yml     # Config template (copied to squad-config.yml)
+├── commands/                     # Agent prompts, one per speckit.squad.* command
+│                                 # (init, sync, route, dispatch, decisions, status)
+├── scripts/
+│   ├── python/squad_bridge.py    # Engine: context, infer-team, apply-team, route,
+│   │                             # dispatch-plan, decisions, status
+│   ├── bash/squad-bridge.sh      # Wrapper: finds python3/python, forwards args
+│   └── powershell/squad-bridge.ps1
+├── templates/
+│   └── skills/speckit-workflow/SKILL.md   # Installed into .squad/skills/
+├── tests/
+│   ├── conftest.py               # Shared fixtures: in-process engine, fixture project
+│   ├── fixtures/project/         # Sample project with two features (all test levels)
+│   ├── unit/                     # Engine tests against a fake Squad CLI (fast, offline)
+│   ├── integration/              # Engine against the real Squad CLI (no Spec Kit)
+│   └── e2e/
+│       ├── run.sh                # specify + squad + installed extension, ~200 checks
+│       └── test_e2e.py           # Runs run.sh from pytest / VS Code (sh and ps)
+├── docs/                         # Developer docs (not installed)
+├── .github/                      # CI, catalog submission (not installed)
+├── .extensionignore              # Paths excluded from the installed copy
+└── README.md                     # User guide (installed)
 ```
 
-## Submitting Changes
+Command files declare their engine call in frontmatter:
 
-1. Ensure `extension.yml` is valid YAML:
-   ```bash
-   yq eval '.' extension.yml
-   ```
-2. Verify all command files listed in `extension.yml` exist:
-   ```bash
-   grep 'file:' extension.yml | awk '{print $2}' | xargs -I{} test -f {} && echo "OK"
-   ```
-3. Commit with a conventional commit message
-4. Open a Pull Request against `main`
-
-## Release Process
-
-Releases are fully automated via `semantic-release`. When a PR is merged to
-`main`, the CI action automatically:
-
-```mermaid
-flowchart TD
-    A["PR merged to main"] --> B["commit-analyzer"]
-    B --> C{"Bump type?"}
-    C -->|"BREAKING CHANGE"| D["major"]
-    C -->|"feat:"| E["minor"]
-    C -->|"fix: / docs:"| F["patch"]
-    D & E & F --> G["Generate release notes\n+ update CHANGELOG.md"]
-    G --> H["Update version in extension.yml"]
-    H --> I["Create git tag\n+ GitHub Release"]
-    I --> J["catalog-submit.yml\nfile issue on github/spec-kit"]
+```yaml
+scripts:
+  sh: scripts/bash/squad-bridge.sh <subcommand> --json
+  ps: scripts/powershell/squad-bridge.ps1 <subcommand> --json
 ```
 
-1. Analyzes commit messages to determine the next version
-2. Generates release notes from conventional commits
-3. Writes/updates `docs/CHANGELOG.md`
-4. Updates `version:` in `extension.yml`
-5. Commits those files back with `[skip ci]`
-6. Creates a git tag and GitHub Release
+The prompt body consumes the result through `{SCRIPT}`. Additional engine
+calls in the body use the installed path
+`.specify/extensions/squad/scripts/...`. Keep the deterministic logic in the
+engine and leave only judgment calls to the prompt.
 
-> **Requires two secrets:**
->
-> - `GH_TOKEN` — fine-grained PAT with contents/metadata read+write access
->   (used by semantic-release to push back the changelog and tag commits)
-> - `PUBLIC_REPO_TOKEN` — classic PAT with `public_repo` scope (used by
->   `catalog-submit.yml` to open issues on `github/spec-kit`)
+### Engine contract
+
+```bash
+python3 scripts/python/squad_bridge.py <subcommand> [--json] [--repo-root PATH] [--feature-dir PATH]
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Usage or prerequisite error. Prints `{"ok": false, "error": …, "hint": …}`. |
+| `2` | The `squad health --json` gate failed |
+
+The Squad CLI is resolved from `$SQUAD_CLI`, then `squad` on `PATH`, then
+`.squad/squad.mjs`, then `npx -y @bradygaster/squad-cli@2.0.0` (only when
+`SQUAD_ALLOW_NPX=1`).
+
+Flags with side effects:
+
+- `apply-team` is a dry run unless you pass `--yes`. `--retire <name>` is
+  repeatable (`--retire a --retire b`). Squad 2.0.0 has no retire CLI, so
+  retirements come back as `status: "manual"` entries with the steps to follow.
+- `decisions --write-inbox` writes only on the `local`/`worktree` backends. It
+  skips titles already in `.squad/decisions.md` or the inbox. Pass `--only <title>`
+  (repeatable) to write only the entries the user confirmed.
+
+Rules the engine must keep:
+
+- Change the team only through the Squad CLI (`squad init`, `squad hire`,
+  `squad roster add`). Never hand-edit `team.md` rosters or `casting/*.json`.
+- Edit `routing.md` only inside the `speckit-squad:routing` markers, and only
+  for registered agents.
+- Hire no one in SDK mode (`squad.config.ts` exists).
+- Write no runtime state directly unless `.squad/config.json` `stateBackend` is
+  `local` or `worktree`.
+
+## Running tests
+
+The tests come in three levels. Each one skips cleanly when a tool it needs
+is missing.
+
+| Level | Folder | Needs | Time |
+| --- | --- | --- | --- |
+| Unit | `tests/unit` | Python 3.9+ and pytest (Squad is faked) | seconds |
+| Integration | `tests/integration` | plus `squad` >= 2.0.0 and git | seconds |
+| E2E | `tests/e2e` | plus uv/uvx (Spec Kit), jq, and pwsh for the `ps` case | about a minute |
+
+```bash
+# Unit tests (no network, no squad needed)
+uv run --no-project --with pytest python -m pytest tests/unit -q
+
+# Unit + integration (fast); drop -m to include the e2e cases too
+uv run --no-project --with-requirements requirements-dev.txt python -m pytest -m "not e2e"
+
+# E2E directly (needs uv/uvx, squad >= 2.0.0, git, and jq)
+tests/e2e/run.sh             # Spec Kit v1.4.6 via uvx
+tests/e2e/run.sh --sdk       # also run the SDK-mode scenario
+tests/e2e/run.sh --ps        # `--script ps` project, engine via the pwsh wrapper
+SPECKIT_REF=local tests/e2e/run.sh   # use the `specify` on PATH
+tests/e2e/run.sh --help      # all options
+
+# Lint
+yamllint .
+npx markdownlint-cli2 "**/*.md" "#node_modules" "#docs/CHANGELOG.md"
+shellcheck scripts/bash/*.sh tests/e2e/run.sh
+pwsh -c 'Invoke-ScriptAnalyzer -Path scripts/powershell -Recurse'
+```
+
+### VS Code Testing view
+
+The workspace settings in `.vscode/settings.json` enable pytest, and `pytest.ini`
+lists `tests/unit`, `tests/integration` and `tests/e2e`, so all three levels
+appear as groups in the Testing view, including both `run.sh` scenarios
+(`test_run_sh[sh]`, `test_run_sh[ps]`). Create the interpreter once and select it with **Python: Select
+Interpreter**:
+
+```bash
+uv venv .venv && uv pip install --python .venv -r requirements-dev.txt
+```
+
+The e2e cases take about a minute and need the same tools as `run.sh`.
+
+### CI
+
+CI runs these in `.github/workflows/test.yml` (unit tests on Python 3.9 and
+3.13 on Linux and Windows, ShellCheck, PSScriptAnalyzer, the PowerShell
+launcher under pwsh and Windows PowerShell 5.1 including the `py -3`
+fallback, integration against the real Squad CLI, and e2e against Spec Kit
+v1.4.6 with both the bash and PowerShell wrappers and against the latest
+release) and `lint.yml`. A weekly scheduled run catches new Spec Kit releases.
+When a new Spec Kit release ships, raise `requires.speckit_version` in
+`extension.yml` and `SPECKIT_MIN_REF` in `test.yml` together.
+
+## Commit convention
+
+This repository uses [Conventional Commits](https://www.conventionalcommits.org/).
+[semantic-release](https://semantic-release.gitbook.io/) reads the commit
+messages to pick the next version:
+
+| Commit | Version bump | Example |
+| --- | --- | --- |
+| `fix:` | patch | `fix: skip tasks without a path in route` |
+| `feat:` | minor | `feat: add --brief to status` |
+| `feat!:` or a `BREAKING CHANGE:` footer | major | `feat!: require Squad 2` |
+| `docs:`, `chore:`, `test:`, `ci:` | none | `docs: clarify hook disabling` |
+
+## Release process
+
+Releases are fully automated. When changes to shipped files (`commands/`,
+`scripts/`, `templates/`, `extension.yml`, `squad-config.template.yml`,
+`.extensionignore`, `README.md`, `LICENSE`) reach `main`, the `release.yml`
+workflow runs semantic-release, which:
+
+1. Determines the next version from the commits.
+2. Writes `docs/CHANGELOG.md`. Do not edit this file by hand.
+3. Updates `version:` in `extension.yml` and rewrites the
+   `/archive/refs/tags/vX.Y.Z.zip` URL in `README.md` to the new tag. Keep the
+   README install URL in that form.
+4. Commits those files with `[skip ci]`, tags the commit, and creates the
+   GitHub Release.
+
+Required secret: `GH_TOKEN`, a fine-grained PAT with contents read/write
+access to this repository.
+
+## Catalog submission
+
+Publishing a release triggers `catalog-submit.yml`, which:
+
+1. Renders `.github/templates/catalog-submission.md.j2` with
+   `.github/scripts/build-catalog-submission.py`. All values come from
+   `extension.yml`.
+2. Closes any stale open submission issues.
+3. Opens a new catalog submission issue on
+   [github/spec-kit](https://github.com/github/spec-kit/issues).
+
+To resubmit, run the workflow manually with the `tag` input (for example
+`v2.0.0`). Required secret: `PUBLIC_REPO_TOKEN`, a classic PAT with the
+`public_repo` scope. Fine-grained PATs cannot open issues on third-party
+repositories.
+
+## Pull requests
+
+1. Add or update unit tests for engine changes, integration tests for
+   behavior that depends on the real `squad` CLI, and e2e checks in
+   `tests/e2e/run.sh` for behavior that involves `specify`.
+2. Update `README.md` and, for breaking changes, `docs/MIGRATION.md`.
+3. Use a conventional commit message, then open a PR against `main`.
