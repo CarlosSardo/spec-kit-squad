@@ -69,10 +69,17 @@ jobs:
           proj=$RUNNER_TEMP/fixture-project
           cp -R tests/fixtures/project "$proj"
           cd "$proj"
-          for cmd in context infer-team route status; do
-            /bin/bash "$launcher" "$cmd" --json | python -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
-            echo "$cmd ok"
-          done
+          # Full flow through the launcher: route needs a team, so apply-team (fake Squad CLI) runs first.
+          plan=$RUNNER_TEMP/plan.json
+          step() {
+            /bin/bash "$launcher" "$@" --json | python -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
+            echo "$1 ok"
+          }
+          step context
+          step infer-team --out "$plan"
+          step apply-team --plan "$plan" --yes
+          step route
+          step status
 
       - name: PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8)
         if: runner.os == 'Windows'
@@ -87,9 +94,16 @@ jobs:
           $marker = "caf$([char]0xE9) $([char]0x2713)"
           Add-Content -Encoding utf8 -Path (Join-Path $proj 'specs/001-photo-albums/plan.md') -Value "`n## Technical Context`n**Storage**: PostgreSQL $marker"
           Push-Location $proj
+          # Full flow through the launcher: route needs a team, so apply-team (fake Squad CLI) runs first.
+          $plan = Join-Path $env:RUNNER_TEMP 'plan.json'
+          $steps = @(
+            @('context'), @('infer-team', '--out', $plan), @('apply-team', '--plan', $plan, '--yes'),
+            @('route'), @('status')
+          )
           foreach ($shell in 'pwsh', 'powershell') {
-            foreach ($cmd in 'context', 'infer-team', 'route', 'status') {
-              $out = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $cmd --json) -join "`n"
+            foreach ($cmdArgs in $steps) {
+              $cmd = $cmdArgs[0]
+              $out = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 @cmdArgs --json) -join "`n"
               if ($LASTEXITCODE -ne 0) { throw "$shell ${cmd}: exit $LASTEXITCODE`n$out" }
               $data = $out | ConvertFrom-Json
               if (-not $data.ok) { throw "$shell ${cmd}: ok=false`n$out" }
