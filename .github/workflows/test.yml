@@ -33,7 +33,8 @@ jobs:
   # ---------------------------------------------------------------------------
   unit:
     name: Unit / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}-latest
+    # macos-15: the macos-latest (macOS 26) pool rarely assigns runners; revert once it settles.
+    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || format('{0}-latest', matrix.os) }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -143,7 +144,8 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e:
     name: E2E / ${{ matrix.os }} / Spec Kit ${{ matrix.speckit }} / ${{ matrix.script }}
-    runs-on: ${{ matrix.os }}-latest
+    # macos-15: the macos-latest (macOS 26) pool rarely assigns runners; revert once it settles.
+    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || format('{0}-latest', matrix.os) }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
