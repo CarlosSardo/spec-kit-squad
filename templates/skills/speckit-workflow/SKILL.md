@@ -53,6 +53,8 @@ The active feature is `.specify/feature.json` → `feature_directory` (or the
 - `[P]` — parallel-safe (different files, no dependency on an unfinished task).
 - `[US1]` — the user story in `spec.md` it delivers; read that story's acceptance scenarios.
 - The trailing path is the file you are expected to touch.
+- Route by the implementation target, not a referenced configuration, example,
+  or dependency path embedded in the task text.
 - `<!-- squad:agent=… -->` — routing annotation; `squad-routing.json` holds the same data
   (`agent`, `reason`, `confidence`, `copilot_fit`).
 - Respect ordering: a task may depend on earlier tasks in its phase (e.g. "depends on T012, T013").
@@ -81,6 +83,29 @@ team decision (`squad_decide` / `memory.write` when the `squad_state` MCP is ava
 otherwise the decisions inbox per Squad conventions) and flag it for the Lead. Do not edit
 `spec.md`, `plan.md`, or the constitution unilaterally — those change through the Spec Kit
 commands.
+
+Constitution sync is amendment-aware: a matching title is not proof of an
+unchanged policy. Compare the source identity and full What/Why, preserving
+provenance and history. Changed principles require explicit approval before
+updating or superseding existing policy, even when confirmation is skipped for
+new entries. Never overwrite unrelated user decisions.
+
+A missing, template, or unratified constitution must be surfaced, not treated
+as approved law. If a constitution is adopted or amended after planning, list
+the affected `specs/<feature>/plan.md` and `tasks.md` paths and recommend
+`/speckit-analyze` or explicit planning reconciliation. Review test gates and
+task ordering against the new policy and obtain approval before modifying
+plans/tasks. Memory sync alone is not reconciliation, and post-implementation
+converge is not appropriate before implementation exists.
+
+### Keeping recommendations current
+
+A fresh project without usable planning evidence starts with the Lead only;
+specialists are proposed from actual feature evidence and hired after approval.
+Re-run sync as plans evolve. Re-run route after task content, routing policy,
+or roster changes; an unchanged run preserves the existing routing artifact
+without timestamp-only churn. Dispatch requires current routing, not merely
+matching task IDs, and refuses stale assignments until route is re-run.
 
 ## Examples
 

@@ -1878,6 +1878,33 @@ def extract_constitution(repo_root: Path) -> List[Dict[str, Any]]:
     return entries
 
 
+def constitution_diagnostic(repo_root: Path, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    path = repo_root / ".specify/memory/constitution.md"
+    text = _strip_html_comments(_read_text(path))
+    ratified = re.search(r"\*\*Ratified\*\*\s*:\s*(\d{4}-\d{2}-\d{2})\b", text)
+    status = "ratified"
+    if not text.strip():
+        status = "missing"
+    elif not entries:
+        status = "template"
+    elif not ratified:
+        status = "unratified"
+    affected = sorted(
+        _rel(p, repo_root) for name in ("plan.md", "tasks.md")
+        for p in (repo_root / "specs").glob(f"*/{name}") if p.is_file()
+    )
+    return {
+        "path": _rel(path, repo_root),
+        "status": status,
+        "has_placeholders": bool(re.search(r"\[[A-Z0-9_]+\]", text)),
+        "affected_artifacts": affected,
+        "review_required": bool(affected),
+        "follow_up": ("Run /speckit-analyze where spec/plan/tasks exist; otherwise explicitly reconcile "
+                      "planning with the constitution. Obtain approval for any plan/task changes; "
+                      "sync does not perform or approve this review.") if affected else None,
+    }
+
+
 _RESEARCH_KEY_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*|__)?(Decision|Rationale|Alternatives(?: considered)?)(?:\*\*|__)?\s*:\s*"
     r"(?:\*\*|__)?\s*(.*)$", re.I)
@@ -1942,6 +1969,8 @@ def render_inbox_entry(entry: Dict[str, Any], date: Optional[str] = None) -> str
         f"**What:** {entry['what']}\n"
         f"**Why:** {entry['why'] or 'See source.'}\n"
         f"**Source:** `{entry['source']}`\n"
+        f"**Revision:** `{_decision_revision(entry)}`\n"
+        + (f"**Supersedes:** `{entry['supersedes']}`\n" if entry.get("supersedes") else "")
     )
 
 
@@ -2368,12 +2397,61 @@ def _norm_title(title: str) -> str:
 _DECISION_HEADING_RE = re.compile(r"^#{2,4}\s+(?:\d{4}-\d{2}-\d{2}\s*:\s*)?(.+?)\s*#*\s*$")
 
 
-def _recorded_titles(text: str) -> set:
-    return {_norm_title(m.group(1)) for m in map(_DECISION_HEADING_RE.match, text.splitlines()) if m}
+def _recorded_decisions(text: str) -> List[Dict[str, Any]]:
+    entries = []
+    current = None
+    active_field = None
+    for line in text.splitlines():
+        heading = _DECISION_HEADING_RE.match(line)
+        if heading:
+            current = {"title": heading.group(1), "what": "", "why": "", "source": ""}
+            entries.append(current)
+            active_field = None
+        elif current is not None:
+            field = re.match(r"^\*\*(What|Why|Source|Supersedes):\*\*\s*(.*)$", line)
+            if field:
+                active_field = field.group(1).lower()
+                current[active_field] = field.group(2).strip().strip("`")
+            elif not line.strip() or line.startswith("**"):
+                active_field = None
+            elif active_field in ("what", "why"):
+                current[active_field] += " " + line.strip()
+    return entries
+
+
+def _decision_identity(entry: Dict[str, Any]) -> Tuple[str, str]:
+    return re.sub(r":\d+$", "", entry["source"]), _norm_title(entry["title"])
+
+
+def _decision_digest(entry: Dict[str, Any]) -> str:
+    # Preserve case and punctuation: either may change the meaning of policy.
+    content = [_clean_md(entry.get("what", "")), _clean_md(entry.get("why", "") or "See source.")]
+    return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _decision_revision(entry: Dict[str, Any]) -> str:
+    content = _decision_digest(entry) + entry.get("supersedes", "")
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _active_decisions(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    superseded = {e["supersedes"] for e in entries if e.get("supersedes")}
+    return [e for e in entries if _decision_revision(e) not in superseded]
 
 
 def cmd_decisions(ctx: Context, args) -> Dict[str, Any]:
     entries = [dict(e, scope="constitution") for e in extract_constitution(ctx.repo_root)]
+    diagnostic = constitution_diagnostic(ctx.repo_root, entries)
+    if diagnostic["status"] != "ratified":
+        ctx.warnings.append(
+            f"{diagnostic['path']}: constitution is {diagnostic['status']}; ratify it with "
+            "/speckit-constitution before syncing principles as approved policy.")
+    elif diagnostic["has_placeholders"]:
+        ctx.warnings.append(f"{diagnostic['path']}: unresolved template placeholders were not imported.")
+    if diagnostic["review_required"]:
+        ctx.warnings.append(
+            "Constitution adoption/amendment requires review of existing artifacts: "
+            + ", ".join(diagnostic["affected_artifacts"]) + ". " + diagnostic["follow_up"])
     features = ctx.features if getattr(args, "all_features", False) else ([ctx.feature_dir] if ctx.feature_dir else [])
     for f in features:
         entries.extend(dict(e, scope=f.name) for e in extract_research(ctx.repo_root, f))
@@ -2381,11 +2459,15 @@ def cmd_decisions(ctx: Context, args) -> Dict[str, Any]:
         e["file"] = f"speckit-{_slug(e['scope'], 40)}-{_slug(e['title'])}.md"
     backend = ctx.state_backend
     result: Dict[str, Any] = {"state_backend": backend, "entries": entries, "written": [], "unchanged": [],
-                              "skipped_existing": [], "skipped_unselected": []}
+                              "skipped_existing": [], "skipped_unselected": [], "amendments": [],
+                              "conflicts": [], "constitution": diagnostic}
     if backend not in LOCAL_BACKENDS:
         result["mcp_guidance"] = (f"State backend is '{backend}': record each entry with the squad_state MCP "
                                   "(squad_decide for decisions, memory.write class POLICY for constitution "
-                                  "principles). Do not write .squad/ files directly.")
+                                  "principles). Search results are candidates: read full bodies and compare "
+                                  "source identity, What and Why. Changed content needs explicit approval; "
+                                  "if no update tool is available, create an approved superseding entry with "
+                                  "prior record reference and source provenance. Do not write .squad/ files directly.")
     if getattr(args, "write_inbox", False):
         if backend not in LOCAL_BACKENDS:
             raise BridgeError(f"--write-inbox is not allowed with state backend '{backend}'",
@@ -2399,26 +2481,50 @@ def cmd_decisions(ctx: Context, args) -> Dict[str, Any]:
         for t in only_raw:
             if _norm_title(t) not in known:
                 ctx.warnings.append(f"--only {t!r} matches no decision entry")
-        # Titles already recorded: merged by Scribe into decisions.md, or pending in another inbox file.
-        recorded = _recorded_titles(_read_text(ctx.squad_dir / "decisions.md"))
-        own_files = {e["file"] for e in entries}
+        recorded = _recorded_decisions(_read_text(ctx.squad_dir / "decisions.md"))
         if inbox.is_dir():
             for other in sorted(inbox.glob("*.md")):
-                if other.name not in own_files:
-                    recorded |= _recorded_titles(_read_text(other))
+                recorded.extend(dict(r, pending_path=ctx.rel(other)) for r in _recorded_decisions(_read_text(other)))
         for e in entries:
             path = inbox / e["file"]
             if only and _norm_title(e["title"]) not in only:
                 result["skipped_unselected"].append(e["title"])
                 continue
-            content = render_inbox_entry(e)
-            existing = _read_text(path)
-            if not existing and _norm_title(e["title"]) in recorded:
-                result["skipped_existing"].append(e["title"])
+            if e["kind"] == "constitution" and diagnostic["status"] != "ratified":
                 continue
-            # Same body (ignoring the dated heading) => keep the original file.
-            if existing and existing.split("\n", 1)[1:] == content.split("\n", 1)[1:]:
-                result["unchanged"].append(ctx.rel(path))
+            same_source = _active_decisions([r for r in recorded if _decision_identity(r) == _decision_identity(e)])
+            digest = _decision_digest(e)
+            matching = next((r for r in same_source if _decision_digest(r) == digest), None)
+            if matching:
+                if matching.get("pending_path"):
+                    result["unchanged"].append(matching["pending_path"])
+                else:
+                    result["skipped_existing"].append(e["title"])
+                continue
+            if same_source:
+                previous = same_source[-1]
+                result["amendments"].append({
+                    "title": e["title"], "source": e["source"],
+                    "previous": {"what": previous["what"], "why": previous["why"]},
+                    "proposed": {"what": e["what"], "why": e["why"]},
+                    "approved": _norm_title(e["title"]) in only,
+                })
+                if _norm_title(e["title"]) not in only:
+                    ctx.warnings.append(f"{e['title']}: amendment requires explicit approval via --only; not written.")
+                    continue
+                e = dict(e, supersedes=_decision_revision(previous))
+                path = inbox / f"{Path(e['file']).stem}-{_decision_revision(e)[:12]}.md"
+            elif any(_norm_title(r["title"]) == _norm_title(e["title"]) and not r["source"] for r in recorded):
+                result["conflicts"].append(e["title"])
+                ctx.warnings.append(f"{e['title']}: existing decision has no source identity; review manually, not overwritten.")
+                continue
+            content = render_inbox_entry(e)
+            if path.exists() and _read_text(path) != content:
+                result["conflicts"].append(e["title"])
+                ctx.warnings.append(f"{ctx.rel(path)}: occupied by different content; not overwritten.")
+                continue
+            if _read_text(path) == content:
+                result["skipped_existing"].append(e["title"])
                 continue
             _write_text_if_changed(path, content)
             result["written"].append(ctx.rel(path))

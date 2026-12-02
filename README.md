@@ -211,6 +211,8 @@ proposes agents for the plan's domains and hires them after you confirm. It
 installs the `speckit-workflow` Squad skill, adds any `roster_extras` built-ins
 (such as `rai` or `fact-checker`), and ends with the `squad health --json`
 gate. If the team already has specialists, it hands off to `sync`.
+Without usable planning evidence, a fresh project starts with the Lead only;
+specialists are proposed as actual feature plans establish their domains.
 
 **`sync`** compares the team with **all** features under `specs/`, not only
 the active one. It shows what to add, what to keep, and which agents could be
@@ -221,8 +223,10 @@ retirement are reported as manual steps.
 **`route`** assigns each task in `tasks.md` to a registered agent. It checks
 ownership globs, then file-path heuristics, then keywords, then the `unrouted`
 fallback (`lead` by default). It writes `specs/<feature>/squad-routing.json`.
+Implementation targets take precedence over referenced configuration,
+documentation examples, and dependency paths in the same task.
 `--annotate` also appends `<!-- squad:agent=<name> -->` to each task line.
-Running it again produces no diff.
+Running it again with unchanged inputs produces no diff, including timestamps.
 
 **`dispatch`** matches routed tasks to GitHub issues titled `T001: …` and adds
 `squad` and `squad:<agent>`. It adds `squad:copilot` to suitable tasks when
@@ -232,20 +236,42 @@ It keeps an existing, different `squad:<agent>` label unless you pass
 `--relabel`. Because labels hand an issue to AI agents, it only labels issues
 whose title starts with the task ID and whose author is you or a repository
 collaborator; look-alikes and duplicate matches are reported, never labeled.
+Dispatch refuses stale routing after task content, roster, or routing-policy
+changes, even if task IDs still match. Re-run route before dispatching.
 
 **`decisions`** extracts constitution principles and the active feature's
 `research.md` Decision/Rationale blocks (every feature's with `--all-features`)
-and asks you to confirm them. With the `squad_state` MCP server, principles go
+and asks you to confirm them. It compares source identity and full What/Why,
+not titles alone: unchanged entries are skipped; changed content or rationale
+under the same title is an amendment requiring explicit approval, even with
+`--yes`. Search results are only candidates; their full bodies must be read.
+With the `squad_state` MCP server, principles go
 to `memory.write` (class `POLICY`) and decisions to
 `squad_decide`. Without it, on the `local` or `worktree` backend, it writes
 only the confirmed entries to
-`.squad/decisions/inbox/speckit-<feature|constitution>-<slug>.md`, skipping
-titles that already exist. On `orphan` or `two-layer` without the MCP server,
-it stops without writing.
+`.squad/decisions/inbox/speckit-<feature|constitution>-<slug>.md`.
+Approved amendments use separate superseding entries with provenance and
+preserve merged/pending originals. Unrelated user decisions are never overwritten.
+If the MCP has no update operation, an approved, explicitly linked superseding
+policy is required, not a silent duplicate. On `orphan` or `two-layer` without
+the MCP server, it stops without writing.
+
+Missing, template, and unratified constitutions are warned about, not promoted
+as approved policy. Adoption or amendment after planning also names existing
+`specs/<feature>/plan.md` and `tasks.md` artifacts requiring review, across features.
+Use `/speckit-analyze` where spec/plan/tasks exist, or explicitly reconcile
+planning (including test gates and task ordering) with the constitution.
+Sync never edits or approves plans/tasks for you. Do not use post-implementation
+converge before implementation exists.
 
 **`status`** is read-only. It reports `squad health --json`, task progress per
 agent (from the `tasks.md` checkboxes), unrouted tasks, domain gaps, and the
 next commands to run.
+
+Recommendations are lifecycle guidance: establish planning evidence, confirm
+team changes with sync, refresh routing when inputs change, then dispatch.
+An earlier recommendation or a successful policy sync is not approval of later
+team, policy, or planning changes.
 
 </details>
 
