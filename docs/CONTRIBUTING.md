@@ -3,14 +3,14 @@
 ## Prerequisites
 
 - Python 3.11 or later (the engine uses only the standard library; PyYAML is optional)
-- [Spec Kit](https://github.github.io/spec-kit/), latest release (`>=1.4.6`)
+- [Spec Kit](https://github.github.io/spec-kit/), latest release (`>=1.4.7`)
 - [Squad CLI](https://github.com/github/squad) `>=2.0.0`: `npm i -g @bradygaster/squad-cli`
 - Bash. PowerShell 7 (`pwsh`) is needed only to test the `.ps1` wrapper (`run.sh --ps`).
 
 To try the latest Spec Kit without changing your global install:
 
 ```bash
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.6 specify version
+uvx --from git+https://github.com/github/spec-kit.git@v1.4.7 specify version
 ```
 
 ## Development setup
@@ -134,7 +134,7 @@ uv run --no-project --with pytest python -m pytest tests/unit -q
 uv run --no-project --with-requirements requirements-dev.txt python -m pytest -m "not e2e"
 
 # E2E directly (needs uv/uvx, squad >= 2.0.0, git, and jq)
-tests/e2e/run.sh             # Spec Kit v1.4.6 via uvx
+tests/e2e/run.sh             # Spec Kit v1.4.7 via uvx
 tests/e2e/run.sh --sdk       # also run the SDK-mode scenario
 tests/e2e/run.sh --ps        # `--script ps` project, engine via the pwsh wrapper
 SPECKIT_REF=local tests/e2e/run.sh   # use the `specify` on PATH

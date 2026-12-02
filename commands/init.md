@@ -36,7 +36,7 @@ apply: health passed but a squad command failed (`failed_actions[]`).
 2. **Prerequisites** (stop on the first failure and show the fix):
    - `squad.cli` missing or `squad.cli_version` < 2.0.0 →
      `npm install -g @bradygaster/squad-cli@latest`.
-   - `speckit.version` < 1.4.6 → upgrade Spec Kit
+   - `speckit.version` < 1.4.7 → upgrade Spec Kit
      (`uv tool install specify-cli --force --from git+https://github.com/github/spec-kit.git`).
      If the version is unknown, warn and continue.
    - `.specify/extensions/github/extension.yml` absent → warn only:

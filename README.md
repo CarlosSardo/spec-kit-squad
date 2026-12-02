@@ -3,7 +3,7 @@
 [![Test](https://github.com/jwill824/spec-kit-squad/actions/workflows/test.yml/badge.svg)](https://github.com/jwill824/spec-kit-squad/actions/workflows/test.yml)
 [![Lint](https://github.com/jwill824/spec-kit-squad/actions/workflows/lint.yml/badge.svg)](https://github.com/jwill824/spec-kit-squad/actions/workflows/lint.yml)
 [![Release](https://img.shields.io/github/v/release/jwill824/spec-kit-squad)](https://github.com/jwill824/spec-kit-squad/releases)
-[![Spec Kit](https://img.shields.io/badge/Spec%20Kit-%E2%89%A51.4.6-blue)](https://github.github.io/spec-kit/)
+[![Spec Kit](https://img.shields.io/badge/Spec%20Kit-%E2%89%A51.4.7-blue)](https://github.github.io/spec-kit/)
 [![Squad](https://img.shields.io/badge/Squad-%E2%89%A52.0.0-purple)](https://github.github.io/squad/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -60,7 +60,7 @@ on the team and the task list decides who does what.
 
 ## Quick start
 
-**Prerequisites:** Spec Kit `>=1.4.6`, Squad CLI `>=2.0.0`, Python `>=3.11`, and
+**Prerequisites:** Spec Kit `>=1.4.7`, Squad CLI `>=2.0.0`, Python `>=3.11`, and
 Git. See [Requirements](#requirements).
 
 ```bash
@@ -162,7 +162,7 @@ Unrouted: T016 (fallback: lead) · Domain gaps: none · Next: /speckit-squad-dis
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| [Spec Kit](https://github.github.io/spec-kit/) (`specify`) | `>=1.4.6` (tracks the latest release) | `uv tool upgrade specify-cli` |
+| [Spec Kit](https://github.github.io/spec-kit/) (`specify`) | `>=1.4.7` (tracks the latest release) | `uv tool upgrade specify-cli` |
 | [Squad CLI](https://github.github.io/squad/) | `>=2.0.0` | `npm i -g @bradygaster/squad-cli` |
 | Python | `>=3.11` | Runs the engine. Standard library only; PyYAML is optional. |
 | Git | any | A GitHub remote is needed for `dispatch`. |

@@ -10,7 +10,7 @@
 # Usage: tests/e2e/run.sh [--keep] [--sdk] [--ps] [--help]
 #
 # Environment:
-#   SPECKIT_REF   Spec Kit git ref for uvx (default v1.4.6). "local" uses `specify` on PATH.
+#   SPECKIT_REF   Spec Kit git ref for uvx (default v1.4.7). "local" uses `specify` on PATH.
 #   SPECIFY       Full command used to run Spec Kit (overrides SPECKIT_REF).
 #   SQUAD_CLI     Squad CLI command (default `squad` on PATH). Also honoured by the engine.
 #   FIXTURE_DIR   Fixture root containing specs/ (default: tests/fixtures/project).
@@ -49,7 +49,7 @@ case "$SCRIPT_TYPE" in
   *) echo "SCRIPT_TYPE must be sh or ps (got: $SCRIPT_TYPE)" >&2; exit 1 ;;
 esac
 
-SPECKIT_REF=${SPECKIT_REF:-v1.4.6}
+SPECKIT_REF=${SPECKIT_REF:-v1.4.7}
 if [[ -n ${SPECIFY:-} ]]; then
   read -r -a SPECIFY_CMD <<<"$SPECIFY"
 elif [[ $SPECKIT_REF == local ]]; then

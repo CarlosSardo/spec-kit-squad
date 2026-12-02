@@ -15,7 +15,7 @@ extension:
   effect: "read-write"
 
 requires:
-  speckit_version: ">=1.4.6"
+  speckit_version: ">=1.4.7"
   tools:
     - name: "squad"
       version: ">=2.0.0"

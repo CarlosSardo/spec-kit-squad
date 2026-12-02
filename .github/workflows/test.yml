@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # Keep in sync with requires.speckit_version in extension.yml (tests/unit/test_manifest.py checks it).
-  SPECKIT_MIN_REF: v1.4.6
+  SPECKIT_MIN_REF: v1.4.7
   # The Python Spec Kit requires (requires-python in github/spec-kit's pyproject.toml).
   PYTHON_VERSION: "3.11"
   SQUAD_CLI_SPEC: "@bradygaster/squad-cli@^2"

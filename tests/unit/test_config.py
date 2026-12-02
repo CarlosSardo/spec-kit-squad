@@ -141,7 +141,7 @@ def test_client_mapping(engine, integration, client):
 
 def test_detect_speckit_and_client_override(engine, project, run, fake_squad, monkeypatch):
     sk = engine.detect_speckit(project)
-    assert sk["integration"] == "claude" and sk["script_type"] == "sh" and sk["version"] == "1.4.6"
+    assert sk["integration"] == "claude" and sk["script_type"] == "sh" and sk["version"] == "1.4.7"
     _, data = run("context", "--no-health")
     assert data["squad"]["client"] == "claude"
     monkeypatch.setenv("SPECKIT_SQUAD_CLIENT", "opencode")
