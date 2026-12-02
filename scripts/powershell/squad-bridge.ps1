@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# spec-kit-squad bridge wrapper: locates Python >= 3.9 and runs the engine.
+# spec-kit-squad bridge wrapper: locates Python >= 3.11 and runs the engine.
 # Usage: squad-bridge.ps1 <subcommand> [--json] [options]
 # Override the interpreter with $env:SQUAD_BRIDGE_PYTHON.
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ function Test-Python([string[]]$Cmd) {
     $extra = @()
     if ($Cmd.Count -gt 1) { $extra = $Cmd[1..($Cmd.Count - 1)] }
     try {
-        & $exe @extra -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' *> $null
+        & $exe @extra -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' *> $null
         return ($LASTEXITCODE -eq 0)
     } catch {
         return $false
@@ -31,7 +31,7 @@ foreach ($c in $candidates) {
 }
 
 if (-not $py) {
-    Write-Output '{"ok":false,"error":"Python >= 3.9 not found","hint":"Install Python 3.9+ or set SQUAD_BRIDGE_PYTHON to its path."}'
+    Write-Output '{"ok":false,"error":"Python >= 3.11 not found","hint":"Install Python 3.11+ or set SQUAD_BRIDGE_PYTHON to its path."}'
     exit 1
 }
 if (-not (Test-Path -LiteralPath $engine)) {

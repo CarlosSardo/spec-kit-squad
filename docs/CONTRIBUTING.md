@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Python 3.9 or later (the engine uses only the standard library; PyYAML is optional)
+- Python 3.11 or later (the engine uses only the standard library; PyYAML is optional)
 - [Spec Kit](https://github.github.io/spec-kit/), latest release (`>=1.4.6`)
 - [Squad CLI](https://github.com/github/squad) `>=2.0.0`: `npm i -g @bradygaster/squad-cli`
 - Bash. PowerShell 7 (`pwsh`) is needed only to test the `.ps1` wrapper (`run.sh --ps`).
@@ -121,7 +121,7 @@ is missing.
 
 | Level | Folder | Needs | Time |
 | --- | --- | --- | --- |
-| Unit | `tests/unit` | Python 3.9+ and pytest (Squad is faked) | seconds |
+| Unit | `tests/unit` | Python 3.11+ and pytest (Squad is faked) | seconds |
 | Integration | `tests/integration` | plus `squad` >= 2.0.0 and git | seconds |
 | E2E | `tests/e2e` | plus uv/uvx (Spec Kit), jq, and pwsh for the `ps` case | about a minute |
 
@@ -162,7 +162,7 @@ The e2e cases take about a minute and need the same tools as `run.sh`.
 
 ### CI
 
-CI runs these in `.github/workflows/test.yml` (unit tests on Python 3.9 and
+CI runs these in `.github/workflows/test.yml` (unit tests on Python 3.11 and
 3.13 on Linux and Windows, ShellCheck, PSScriptAnalyzer, the PowerShell
 launcher under pwsh and Windows PowerShell 5.1 including the `py -3`
 fallback, integration against the real Squad CLI, and e2e against Spec Kit

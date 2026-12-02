@@ -2,7 +2,7 @@
 """spec-kit-squad bridge engine (v2).
 
 Deterministic bridge between Spec Kit artifacts (``specs/<feature>/``) and a
-Squad v2 team (``.squad/``). Stdlib only (Python >= 3.9); PyYAML is used when
+Squad v2 team (``.squad/``). Stdlib only (Python >= 3.11); PyYAML is used when
 available, otherwise a built-in YAML-subset loader reads the config files.
 
 Usage:

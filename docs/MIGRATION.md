@@ -11,7 +11,7 @@ tested Python engine.
 | --- | --- | --- |
 | Squad | `@bradygaster/squad-cli >=0.9.4` | `>=2.0.0` only. Squad < 2 is not supported. |
 | Spec Kit | `>=0.8.11` | `>=1.4.6`. v2 tracks the latest Spec Kit release. |
-| Python | not needed | `>=3.9` (stdlib only; PyYAML optional) |
+| Python | not needed | `>=3.11` (stdlib only; PyYAML optional) |
 | Team creation | The agent hand-wrote `.squad/agents/*/charter.md` and regex rows in `routing.md` | `squad hire --name <n> --role <built-in role>`, then the `squad health --json` gate. Rows are written only inside the extension's marker block of the Routing Table. |
 | `squad.config.ts` | Always written alongside the markdown, creating two sources of truth | Never written. If the file exists, the project is in SDK mode: the extension prints `defineAgent` guidance and you run `squad build`. |
 | Team inference | Active `spec.md` only | `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`, and `tasks.md` paths, across **all** features |

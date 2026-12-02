@@ -23,7 +23,7 @@ requires:
       description: "Squad CLI (@bradygaster/squad-cli): init, hire, roster, health, build"
       install_url: "https://www.npmjs.com/package/@bradygaster/squad-cli"
     - name: "python3"
-      version: ">=3.9"
+      version: ">=3.11"
       required: true
       description: "Runs the bridge engine (stdlib only; 'python' is accepted on Windows)"
     - name: "git"

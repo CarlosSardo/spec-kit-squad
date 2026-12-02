@@ -60,7 +60,7 @@ on the team and the task list decides who does what.
 
 ## Quick start
 
-**Prerequisites:** Spec Kit `>=1.4.6`, Squad CLI `>=2.0.0`, Python `>=3.9`, and
+**Prerequisites:** Spec Kit `>=1.4.6`, Squad CLI `>=2.0.0`, Python `>=3.11`, and
 Git. See [Requirements](#requirements).
 
 ```bash
@@ -164,7 +164,7 @@ Unrouted: T016 (fallback: lead) · Domain gaps: none · Next: /speckit-squad-dis
 | --- | --- | --- |
 | [Spec Kit](https://github.github.io/spec-kit/) (`specify`) | `>=1.4.6` (tracks the latest release) | `uv tool upgrade specify-cli` |
 | [Squad CLI](https://github.github.io/squad/) | `>=2.0.0` | `npm i -g @bradygaster/squad-cli` |
-| Python | `>=3.9` | Runs the engine. Standard library only; PyYAML is optional. |
+| Python | `>=3.11` | Runs the engine. Standard library only; PyYAML is optional. |
 | Git | any | A GitHub remote is needed for `dispatch`. |
 | Spec Kit `github` extension and the GitHub MCP server | bundled with Spec Kit | Needed only for `dispatch`. The agent uses the MCP `list_issues` and `issue_write` tools. |
 
@@ -344,7 +344,7 @@ sets `roster_extras`. Lists are comma-separated or JSON; maps are JSON.
 | --- | --- |
 | `SQUAD_CLI` | Command or path for the Squad CLI. If unset, the engine tries `squad` on `PATH`, then `.squad/squad.mjs`. |
 | `SQUAD_ALLOW_NPX=1` | When no Squad CLI is found, fall back to `npx -y @bradygaster/squad-cli@2.0.0`. |
-| `SQUAD_BRIDGE_PYTHON` | Python interpreter used by the wrapper scripts. Defaults to the first of `python3`, `python` (and `py -3` on Windows) that is 3.9 or later. |
+| `SQUAD_BRIDGE_PYTHON` | Python interpreter used by the wrapper scripts. Defaults to the first of `python3`, `python` (and `py -3` on Windows) that is 3.11 or later. |
 
 `init` and `sync` save the team proposal to
 `.specify/extensions/squad/team-plan.json`. It is a working file; you don't
@@ -401,7 +401,7 @@ asking for confirmation, and calling the GitHub MCP tools.
 
 - **One engine, two launchers.** Spec Kit runs a command's script as either
   bash or PowerShell, depending on the project's `--script` choice. Both
-  launchers are short: they find Python 3.9 or later, then run the same
+  launchers are short: they find Python 3.11 or later, then run the same
   [`squad_bridge.py`](scripts/python/squad_bridge.py). If Python or the engine
   is missing, they still print a JSON error with a hint.
 - **No dependencies.** The engine uses only the Python standard library. Spec
@@ -419,7 +419,7 @@ $E apply-team --plan /tmp/plan.json          # dry run
 $E apply-team --plan /tmp/plan.json --yes    # hire + health gate
 ```
 
-The engine is covered by unit tests on Python 3.9 and 3.13, on Linux and
+The engine is covered by unit tests on Python 3.11 and 3.13, on Linux and
 Windows, integration tests against the real Squad CLI, and an end-to-end
 suite of about 200 checks against real Spec Kit and Squad CLIs, through both
 the bash and the PowerShell launchers. See
@@ -438,7 +438,7 @@ the bash and the PowerShell launchers. See
 | `dispatch` finds no issues | Run `/speckit-github-taskstoissues` first. Issues must be titled `T001: …`, and the GitHub MCP server must be available to your agent. |
 | No `squad:copilot` labels | Set `dispatch.copilot: true` and add the coding agent with `squad copilot --auto-assign`. |
 | `decisions` stops on an `orphan` or `two-layer` backend | The `squad_state` MCP server from `.mcp.json` isn't loaded. Restart the agent session and run it again. |
-| `Python >= 3.9 not found` | Install Python 3.9 or later, or set `SQUAD_BRIDGE_PYTHON` to its path. |
+| `Python >= 3.11 not found` | Install Python 3.11 or later, or set `SQUAD_BRIDGE_PYTHON` to its path. |
 | A command isn't shown in your agent | Run `specify extension list` to check the extension is enabled, then restart the agent. |
 | Anything else | Run the engine directly: `.specify/extensions/squad/scripts/bash/squad-bridge.sh context --json`. Failures print `{"ok": false, "error": …, "hint": …}`. |
 
