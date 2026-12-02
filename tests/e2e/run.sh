@@ -477,7 +477,7 @@ check_jq "missing feature -> ok:false with error" "$ART/route-missing.json" '.ok
 
 step "5h. Idempotency (re-run apply-team and route --annotate)"
 for f in "${FEATURES[@]}"; do
-  jq 'del(.generated_at)' "$PROJECT/specs/$f/squad-routing.json" >"$ART/routing-before-$f.json"
+  cp "$PROJECT/specs/$f/squad-routing.json" "$ART/routing-before-$f.json"
 done
 registry_before=$(jq '.agents | length' "$PROJECT/.squad/casting/registry.json")
 git_q add -A
@@ -490,8 +490,8 @@ check_jq "re-inferred plan: all agents kept" "$WORK/plan-2.json" \
 engine apply-team-2 -- apply-team --plan "$PLAN" --yes --json
 for f in "${FEATURES[@]}"; do
   engine "route-2-$f" -- route --annotate --json --feature-dir "specs/$f"
-  jq 'del(.generated_at)' "$PROJECT/specs/$f/squad-routing.json" >"$ART/routing-after-$f.json"
-  check "$f: squad-routing.json stable (ignoring generated_at)" diff -u "$ART/routing-before-$f.json" "$ART/routing-after-$f.json"
+  cp "$PROJECT/specs/$f/squad-routing.json" "$ART/routing-after-$f.json"
+  check "$f: squad-routing.json byte-stable (including generated_at)" diff -u "$ART/routing-before-$f.json" "$ART/routing-after-$f.json"
 done
 check_jq "registry agent count unchanged ($registry_before)" "$PROJECT/.squad/casting/registry.json" '.agents | length == $n' --argjson n "$registry_before"
 for p in .squad/team.md .squad/routing.md .squad/casting .squad/config.json specs; do
