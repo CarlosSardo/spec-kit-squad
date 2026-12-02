@@ -162,14 +162,31 @@ The e2e cases take about a minute and need the same tools as `run.sh`.
 
 ### CI
 
-CI runs these in `.github/workflows/test.yml` (unit tests on Python 3.11 and
-3.13 on Linux and Windows, ShellCheck, PSScriptAnalyzer, the PowerShell
-launcher under pwsh and Windows PowerShell 5.1 including the `py -3`
-fallback, integration against the real Squad CLI, and e2e against Spec Kit
-v1.4.6 with both the bash and PowerShell wrappers and against the latest
-release) and `lint.yml`. A weekly scheduled run catches new Spec Kit releases.
-When a new Spec Kit release ships, raise `requires.speckit_version` in
-`extension.yml` and `SPECKIT_MIN_REF` in `test.yml` together.
+Every job runs in parallel; a push takes about as long as the slowest e2e job.
+
+`.github/workflows/test.yml`:
+
+| Job | Runs on | What it checks |
+| --- | --- | --- |
+| `Unit / <os> / py<version>` | Linux, macOS, Windows × Python 3.11 and 3.15 | `tests/unit` (engine, launchers, manifest) with the fake Squad CLI; the engine runs without third-party packages; the bash launcher under `/bin/bash` (3.2 on macOS); on Windows, the PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8) and the `py -3` fallback |
+| `Unit / ubuntu / py3.16 (pre-release, non-blocking)` | Linux | `tests/unit` on the next Python; never fails the build |
+| `Integration / ubuntu / Squad 2` | Linux | `tests/integration` against the real Squad CLI |
+| `E2E / <os> / Spec Kit <min\|latest> / <sh\|ps>` | Linux (min and latest × sh and ps), macOS (sh, bash 3.2), Windows (ps, Git Bash) | `tests/e2e/run.sh --sdk` against real Spec Kit and Squad CLIs |
+| `CI result` | Linux | Passes only when every blocking job above passed |
+
+`.github/workflows/lint.yml` runs yamllint, markdownlint, ShellCheck,
+PSScriptAnalyzer and actionlint, summarized by `Lint result`.
+
+For branch protection, require only **CI result** and **Lint result**: they
+stay stable when jobs or matrix entries are renamed.
+
+The Squad CLI is installed by the `.github/actions/setup-squad` composite
+action, which caches it per OS, Node.js version and resolved Squad version.
+
+A weekly scheduled run catches new Spec Kit releases: when the latest release
+is newer than the minimum, the `latest` e2e jobs run it and post a warning.
+Raise `requires.speckit_version` in `extension.yml` and `SPECKIT_MIN_REF` in
+`test.yml` together; `tests/unit/test_manifest.py` fails if they disagree.
 
 ## Commit convention
 

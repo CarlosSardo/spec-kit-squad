@@ -58,6 +58,14 @@ else
   SPECIFY_CMD=(uvx --quiet --from "git+https://github.com/github/spec-kit.git@${SPECKIT_REF}" specify)
 fi
 read -r -a SQUAD_CMD <<<"${SQUAD_CLI:-squad}"
+PYTHON=${PYTHON:-$(command -v python3 || command -v python || echo python3)}
+
+# Windows (Git Bash): the engine prints native paths (D:\...); compare them in mixed form (D:/...).
+IS_WINDOWS=false
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) IS_WINDOWS=true ;; esac
+native_path() { if [[ $IS_WINDOWS == true ]]; then cygpath -m "$1"; else (cd "$1" && pwd -P); fi; }
+# jq prelude: normalize a native path for comparison (separators; case on Windows).
+JQ_NORM='def norm: gsub("\\\\"; "/") | if $win then ascii_downcase else . end;'
 
 # ---------------------------------------------------------------------------
 # Reporting helpers
@@ -138,10 +146,10 @@ engine() {
 yaml2json() {
   if command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q mikefarah; then
     yq -o=json '.' "$1"
-  elif python3 -c 'import yaml' >/dev/null 2>&1; then
-    python3 -c 'import json,sys,yaml; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)' "$1"
+  elif "$PYTHON" -c 'import yaml' >/dev/null 2>&1; then
+    "$PYTHON" -c 'import json,sys,yaml; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)' "$1"
   else
-    uv run --quiet --no-project --with pyyaml python3 -c 'import json,sys,yaml; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)' "$1"
+    uv run --quiet --no-project --with pyyaml python -c 'import json,sys,yaml; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)' "$1"
   fi
 }
 
@@ -222,11 +230,13 @@ done_count() { task_lines "$1" | grep -cE '^[[:space:]]*- \[[xX]\]' || true; }
 # Step 1: work directory + git repo
 # ---------------------------------------------------------------------------
 step "1. Work directory and prerequisites"
-for tool in git jq python3 "${SPECIFY_CMD[0]}" "${SQUAD_CMD[0]}" ${ENGINE_RUN[@]+"${ENGINE_RUN[0]}"}; do
+for tool in git jq "$PYTHON" "${SPECIFY_CMD[0]}" "${SQUAD_CMD[0]}" ${ENGINE_RUN[@]+"${ENGINE_RUN[0]}"}; do
   if command -v "$tool" >/dev/null 2>&1; then pass "found $tool"; else fail "missing tool: $tool"; fi
 done
 [[ $FAILED -eq 0 ]] || finish
-WORK=$(mktemp -d "${E2E_TMPDIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}/speckit-squad-e2e.XXXXXX")
+TMP_BASE=${E2E_TMPDIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}
+[[ $IS_WINDOWS == true ]] && TMP_BASE=$(cygpath -u "$TMP_BASE")
+WORK=$(mktemp -d "${TMP_BASE%/}/speckit-squad-e2e.XXXXXX")
 ART="$WORK/artifacts"
 mkdir -p "$ART"
 printf '  work dir: %s\n  specify:  %s\n  squad:    %s\n' "$WORK" "${SPECIFY_CMD[*]}" "${SQUAD_CMD[*]}"
@@ -238,7 +248,10 @@ check "squad CLI is v2.x" grep -qE '(^|[^0-9])2\.[0-9]+\.[0-9]+' "$ART/squad-ver
 FIXTURE_ROOT=${FIXTURE_DIR:-$REPO_ROOT/tests/fixtures/project}
 check "fixture has specs/ ($FIXTURE_ROOT)" test -d "$FIXTURE_ROOT/specs"
 [[ -d $FIXTURE_ROOT/specs ]] || finish
-mapfile -t FEATURES < <(find "$FIXTURE_ROOT/specs" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -printf '%f\n' | sort)
+list_features() { local d; for d in "$FIXTURE_ROOT"/specs/[0-9]*/; do [[ -d $d ]] && basename "$d"; done | sort; }
+# Bash 3.2 (macOS /bin/bash) has no mapfile: arrays are filled with read loops.
+FEATURES=()
+while IFS= read -r line; do FEATURES+=("$line"); done < <(list_features)
 ACTIVE_FEATURE=${FEATURES[0]}
 printf '  fixture:  %s (features: %s)\n' "$FIXTURE_ROOT" "${FEATURES[*]}"
 check "fixture has at least two features" test "${#FEATURES[@]}" -ge 2
@@ -303,8 +316,10 @@ check_jq ".specify/feature.json points at $ACTIVE_FEATURE" "$PROJECT/.specify/fe
 step "5a. context --json"
 engine context -- context --json
 J="$ART/context.json"
-check_jq "context.repo_root is the project" "$J" '.repo_root == $p' --arg p "$(cd "$PROJECT" && pwd -P)"
-check_jq "context.extension_dir is the installed copy" "$J" '.extension_dir | endswith(".specify/extensions/squad")'
+check_jq "context.repo_root is the project" "$J" "$JQ_NORM"' (.repo_root | norm) == ($p | norm)' \
+  --arg p "$(native_path "$PROJECT")" --argjson win "$IS_WINDOWS"
+check_jq "context.extension_dir is the installed copy" "$J" "$JQ_NORM"' .extension_dir | norm | endswith(".specify/extensions/squad")' \
+  --argjson win "$IS_WINDOWS"
 check_jq "context.feature_dir is the active feature" "$J" '.feature_dir | endswith($f)' --arg f "specs/$ACTIVE_FEATURE"
 check_jq "context.features lists every feature" "$J" '[.features[] | if type == "object" then (.name // .id // .dir // .path) else . end | tostring] as $have | $want | all(. as $w | $have | any(endswith($w)))' \
   --argjson want "$(printf '%s\n' "${FEATURES[@]}" | jq -R . | jq -s .)"
@@ -341,7 +356,8 @@ if [[ -f $FIXTURE_ROOT/expected-roles.txt ]]; then
     check_jq "proposal includes expected role '$role'" "$PLAN" "[$P.agents[].role] | index(\$r)" --arg r "$role"
   done <"$FIXTURE_ROOT/expected-roles.txt"
 fi
-mapfile -t PLAN_AGENTS < <(jq -r "$P.agents[].name" "$PLAN")
+PLAN_AGENTS=()
+while IFS= read -r line; do PLAN_AGENTS+=("$line"); done < <(jq -r "$P.agents[].name" "$PLAN")
 printf '  proposed agents: %s\n' "${PLAN_AGENTS[*]}"
 
 step "5c. apply-team --plan plan.json --yes --json"
@@ -361,7 +377,8 @@ done
 check "speckit-workflow skill installed" test -f "$PROJECT/.squad/skills/speckit-workflow/SKILL.md"
 check "routing.md has speckit-squad routing markers" bash -c \
   'grep -q "<!-- speckit-squad:routing:start -->" "$1" && grep -q "<!-- speckit-squad:routing:end -->" "$1"' _ "$PROJECT/.squad/routing.md"
-mapfile -t ROSTER < <(roster_names)
+ROSTER=()
+while IFS= read -r line; do ROSTER+=("$line"); done < <(roster_names)
 routed_names=$(sed -n '/speckit-squad:routing:start/,/speckit-squad:routing:end/p' "$PROJECT/.squad/routing.md" |
   awk -F'|' '/^\|/ && NF > 3 { gsub(/^[ *`@]+|[ *`]+$/, "", $3); print tolower($3) }' | grep -v -e '^-*$' -e '^route to$' | sort -u || true)
 check "routing.md bridge rows exist" test -n "$routed_names"

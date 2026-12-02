@@ -78,8 +78,8 @@ flags, exit codes, and rules.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `test.yml` | Pushes to non-main branches, PRs to `main`, weekly schedule | Manifest checks, unit tests (Python 3.11/3.13), ShellCheck, PSScriptAnalyzer, Windows launcher checks, integration against the real Squad CLI, e2e against Spec Kit v1.4.6 and the latest release |
-| `lint.yml` | Pushes to non-main branches, PRs to `main` | `yamllint` and `markdownlint-cli2` |
+| `test.yml` | Pushes to non-main branches, PRs to `main`, weekly schedule | Unit tests on Linux, macOS and Windows (Python 3.11/3.15, plus a non-blocking pre-release), integration against the real Squad CLI, e2e on all three OSes against the minimum and latest Spec Kit; `CI result` aggregates them |
+| `lint.yml` | Pushes to non-main branches, PRs to `main` | yamllint, markdownlint, ShellCheck, PSScriptAnalyzer, actionlint; `Lint result` aggregates them |
 | `release.yml` | Pushes to `main` that change shipped files | semantic-release: changelog, version bump, README release URL, tag, GitHub Release |
 | `catalog-submit.yml` | Release published, manual dispatch | Files the Spec Kit catalog submission issue |
 

@@ -419,10 +419,10 @@ $E apply-team --plan /tmp/plan.json          # dry run
 $E apply-team --plan /tmp/plan.json --yes    # hire + health gate
 ```
 
-The engine is covered by unit tests on Python 3.11 and 3.13, on Linux and
-Windows, integration tests against the real Squad CLI, and an end-to-end
-suite of about 200 checks against real Spec Kit and Squad CLIs, through both
-the bash and the PowerShell launchers. See
+The engine is covered by unit tests on Python 3.11 and 3.15 on Linux, macOS
+and Windows, integration tests against the real Squad CLI, and an end-to-end
+suite of about 200 checks against real Spec Kit and Squad CLIs on all three
+operating systems, through both the bash and the PowerShell launchers. See
 [CONTRIBUTING](docs/CONTRIBUTING.md).
 
 ---

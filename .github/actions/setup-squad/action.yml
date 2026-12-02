@@ -1,0 +1,69 @@
+name: Set up Squad CLI
+description: >-
+  Node.js, uv and the Squad CLI (@bradygaster/squad-cli), installed into a
+  cached prefix and added to PATH. Works on Linux, macOS and Windows runners.
+
+inputs:
+  squad-spec:
+    description: npm package and range for the Squad CLI; resolved to an exact version for the cache key.
+    default: "@bradygaster/squad-cli@^2"
+  node-version:
+    description: Node.js version (the Squad CLI needs >=22.5).
+    default: lts/*
+  python-version:
+    description: Python version for uv (empty = uv's default discovery).
+    default: ""
+
+outputs:
+  squad-version:
+    description: Installed Squad CLI version.
+    value: ${{ steps.resolve.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: node
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - uses: astral-sh/setup-uv@v10.4.1
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - id: resolve
+      name: Resolve Squad CLI version
+      shell: bash
+      env:
+        SPEC: ${{ inputs.squad-spec }}
+      run: |
+        version=$(npm view "$SPEC" version --json |
+          node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log([].concat(v).pop())')
+        [ -n "$version" ] || { echo "::error::no Squad CLI release matches $SPEC"; exit 1; }
+        echo "version=$version" >>"$GITHUB_OUTPUT"
+        echo "Squad CLI: ${SPEC%@*}@$version"
+
+    - id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/squad-cli
+        key: squad-cli-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ steps.resolve.outputs.version }}
+
+    - name: Install Squad CLI
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SPEC: ${{ inputs.squad-spec }}
+        VERSION: ${{ steps.resolve.outputs.version }}
+        PREFIX: ${{ runner.temp }}/squad-cli
+      run: npm install --prefix "$PREFIX" --no-audit --no-fund --loglevel=error "${SPEC%@*}@$VERSION"
+
+    - name: Add Squad CLI to PATH
+      shell: bash
+      env:
+        BIN: ${{ runner.temp }}/squad-cli/node_modules/.bin
+      run: echo "$BIN" >>"$GITHUB_PATH"
+
+    - name: Squad CLI version
+      shell: bash
+      run: squad --version

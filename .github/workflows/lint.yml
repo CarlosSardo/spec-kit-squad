@@ -8,10 +8,18 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   yaml:
-    name: Lint YAML
+    name: YAML
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: ibiqlik/action-yamllint@v3
@@ -23,8 +31,9 @@ jobs:
           file_or_dir: .
 
   markdown:
-    name: Lint Markdown
+    name: Markdown
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: DavidAnson/markdownlint-cli2-action@v23
@@ -40,3 +49,59 @@ jobs:
             !**/node_modules/**
             !tests/e2e/.work/**
             !.github/PULL_REQUEST_TEMPLATE.md
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck scripts/bash and tests/e2e
+        run: |
+          shellcheck --version
+          mapfile -t files < <(find scripts/bash tests/e2e -type f -name '*.sh' -not -path '*/.work/*' | sort)
+          printf 'checking %s\n' "${files[@]}"
+          shellcheck -x "${files[@]}"
+
+  psscriptanalyzer:
+    name: PSScriptAnalyzer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Invoke-ScriptAnalyzer scripts/powershell
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $issues = Invoke-ScriptAnalyzer -Path scripts/powershell -Recurse -Severity Warning,Error
+          $issues | Format-Table -AutoSize | Out-String -Width 200
+          if ($issues) { exit 1 }
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - uses: actions/checkout@v7
+      - name: actionlint (workflows and the shell in their run steps)
+        run: |
+          bash <(curl -sSfL "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash") "$ACTIONLINT_VERSION"
+          ./actionlint -color
+
+  # Single required status check for branch protection (see docs/CONTRIBUTING.md).
+  lint-result:
+    name: Lint result
+    if: always()
+    needs: [yaml, markdown, shellcheck, psscriptanalyzer, actionlint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All lint jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null
