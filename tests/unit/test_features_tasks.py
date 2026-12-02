@@ -36,8 +36,10 @@ def test_git_branch_exact_and_prefix(engine, project):
     (project / ".specify" / "feature.json").unlink()
     _git_init(project, "001-photo-albums")
     assert engine.resolve_feature(project, None, {})[1] == "git-branch"
-    subprocess.run(["git", "checkout", "-q", "-b", "feature/001-other-name"], cwd=project, check=True)
-    path, source = engine.resolve_feature(project, None, {})
+    prefix_project = project.parent / "prefix-project"
+    shutil.copytree(project, prefix_project, ignore=shutil.ignore_patterns(".git"))
+    _git_init(prefix_project, "feature/001-other-name")
+    path, source = engine.resolve_feature(prefix_project, None, {})
     assert path.name == "001-photo-albums" and source == "git-branch-prefix"
 
 

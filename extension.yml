@@ -67,7 +67,7 @@ provides:
 
     - name: "speckit.squad.status"
       file: "commands/status.md"
-      description: "Show Squad health, per-agent task progress, unrouted tasks, domain gaps, and next steps"
+      description: "Show planned-owner checkbox progress, explicit blocker and acceptance evidence, health, and next steps"
 
   scripts:
     - name: "squad-bridge"
@@ -118,7 +118,7 @@ hooks:
     command: "speckit.squad.status"
     optional: true
     prompt: "Show Squad team status and task progress?"
-    description: "Reports health, per-agent progress, and next steps"
+    description: "Reports health, planned-owner progress, explicit evidence, and next steps"
 
 tags:
   - "multi-agent"

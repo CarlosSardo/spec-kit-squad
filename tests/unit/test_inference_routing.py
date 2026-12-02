@@ -1,4 +1,5 @@
 import argparse
+import shutil
 
 import pytest
 
@@ -44,6 +45,134 @@ def test_placeholders_and_clarifications_are_ignored(engine, project, fake_squad
                     "**Auth**: NEEDS CLARIFICATION: OAuth?\n", encoding="utf-8")
     ev = engine.collect_evidence(project, project / "specs/002-smart-tagging")
     assert not [e for e in ev if e["file"].endswith("plan.md") and e["domain"] in ("data", "security")]
+
+
+def test_infer_ignores_out_of_scope_alternatives_and_local_models(engine, project, fake_squad):
+    shutil.rmtree(project / "specs")
+    feature = project / "specs/001-offline"
+    feature.mkdir(parents=True)
+    (feature / "plan.md").write_text(
+        "## Summary\nA browser app uses HTML and CSS.\n"
+        "## Technical Context\n"
+        "**Storage**: localStorage and in-memory state; no database.\n"
+        "**Architecture**: No backend or API server, but a browser frontend.\n"
+        "**Operations**: No Docker, cloud deployment, or Kubernetes.\n"
+        "**Media**: embedding an image in a page; embedding a sound in HTML.\n",
+        encoding="utf-8",
+    )
+    (feature / "research.md").write_text(
+        "## Rejected alternatives\n"
+        "- FastAPI backend, PostgreSQL, OpenAI embeddings, and Docker on Azure.\n"
+        "## Decision\nUse browser storage instead of PostgreSQL.\n",
+        encoding="utf-8",
+    )
+    (feature / "data-model.md").write_text(
+        "# Data model\n## State schema\nEntities exist in memory and localStorage only.\n"
+        "The browser database uses localStorage for an in-memory schema.\n",
+        encoding="utf-8",
+    )
+    (feature / "tasks.md").write_text(
+        "- [ ] T001 Implement browser state in src/models/state.js\n"
+        "- [ ] T002 Do not deploy infra/main.bicep\n",
+        encoding="utf-8",
+    )
+    (feature / "contracts").mkdir()
+    (feature / "contracts/api.md").write_text(
+        "# Out of scope\nNo API server or endpoint is in scope.\n", encoding="utf-8",
+    )
+
+    evidence = engine.collect_evidence(project, feature)
+    result = engine.infer_team(_ctx(engine, project, str(feature)))
+
+    assert "frontend" in _roles(result)
+    assert not ({"backend", "data", "ai", "devops"} & set(_roles(result)))
+    assert not [item for item in evidence if item["domain"] in {"backend", "data", "ai", "devops"}]
+
+
+@pytest.mark.parametrize("line,domain,expected,excluded", [
+    ("No backend or server; FastAPI provides an API.", "backend", "FastAPI", {"backend", "server"}),
+    ("PostgreSQL is not used; SQLite is the database.", "data", "SQLite", {"PostgreSQL"}),
+    ("A localStorage database has an in-memory schema.", "data", None, {"database", "schema"}),
+    ("A persistent database schema stores user records.", "data", "database", set()),
+    ("Use FastAPI instead of Django.", "backend", "FastAPI", {"Django"}),
+    ("No Docker, but deploy with Bicep.", "devops", "deploy", {"Docker"}),
+    ("No Docker and use Bicep.", "devops", "Bicep", {"Docker"}),
+    ("No backend, frontend uses React.", "frontend", "frontend", set()),
+    ("Backend server is out of scope.", "backend", None, {"Backend", "server"}),
+    ("Alternatives considered: Django; selected FastAPI.", "backend", "FastAPI", {"Django"}),
+    ("Generate text embeddings for vector search.", "ai", "embeddings", set()),
+    ("Use the Canvas API and a browser storage API.", "backend", None, {"API"}),
+    ("No backend; the browser consumes a third-party REST API.", "backend", None, {"REST", "API"}),
+    ("Use the WebAudio API for sounds.", "backend", None, {"API"}),
+    ("Embedding a video in a page is supported.", "ai", None, {"Embedding"}),
+    ("Prompt the user to confirm the setting.", "ai", None, {"Prompt"}),
+    ("Use a system prompt for the language model.", "ai", "prompt", set()),
+])
+def test_inference_uses_affirmative_matches_in_mixed_clauses(engine, line, domain, expected, excluded):
+    evidence = []
+    engine._scan_lines([(1, line)], "specs/001/plan.md", "001", [domain], evidence)
+    matches = {item["match"] for item in evidence}
+    if expected is None:
+        assert matches == set()
+    else:
+        assert expected in matches
+    assert not (matches & excluded)
+
+
+def test_inference_positive_context_retains_precise_evidence(engine, project, fake_squad):
+    feature = project / "specs/002-smart-tagging"
+    (feature / "plan.md").write_text(
+        "## Summary\nFastAPI provides a REST endpoint.\n"
+        "## Technical Context\n"
+        "**Storage**: No Redis; use PostgreSQL.\n"
+        "**Models**: Generate text embeddings for vector search.\n"
+        "**Operations**: No Kubernetes; deploy with Docker.\n",
+        encoding="utf-8",
+    )
+    evidence = engine.collect_evidence(project, feature)
+    positive = {(e["domain"], e["match"]) for e in evidence if e["file"].endswith("/plan.md")}
+    assert {("backend", "FastAPI"), ("data", "PostgreSQL"), ("ai", "embeddings"),
+            ("devops", "deploy")} <= positive
+    assert not ({("data", "Redis"), ("devops", "Kubernetes")} & positive)
+    proposal = engine.infer_team(_ctx(engine, project))["proposal"]
+    ai = next(a for a in proposal["agents"] if a["role"] == "ai")
+    assert any("002-smart-tagging/plan.md:" in item and "embeddings" in item for item in ai["evidence"])
+
+
+@pytest.mark.parametrize("filename,content,expected", [
+    ("schema.graphql", "type Query {\n  albums: [Album!]!\n}\n", "type Query"),
+    ("albums.proto", 'syntax = "proto3";\nservice AlbumService {\n}\n', "service AlbumService"),
+])
+def test_inference_uses_actual_contract_declarations(engine, project, filename, content, expected):
+    feature = project / "specs/001-photo-albums"
+    contract = feature / "contracts" / filename
+    contract.write_text(content, encoding="utf-8")
+    evidence = engine.collect_evidence(project, feature)
+    assert any(e["domain"] == "backend" and e["file"].endswith(filename)
+               and e["match"] == expected for e in evidence)
+
+
+@pytest.mark.parametrize("filename,content", [
+    ("alternative.graphql", "# Rejected alternative\ntype Query { example: String }\n"),
+    ("future.proto", "// Out of scope\nservice API { }\n"),
+])
+def test_inference_ignores_out_of_scope_contract_declarations(engine, project, filename, content):
+    feature = project / "specs/001-photo-albums"
+    (feature / "contracts" / filename).write_text(content, encoding="utf-8")
+    evidence = engine.collect_evidence(project, feature)
+    assert not [e for e in evidence if e["domain"] == "backend" and e["file"].endswith(filename)]
+
+
+def test_inference_resumes_at_the_selected_contract(engine, project):
+    feature = project / "specs/001-photo-albums"
+    (feature / "contracts/selected.graphql").write_text(
+        "# Rejected alternative\ntype Query { example: String }\n"
+        "# Decision\ntype Query { albums: String }\n",
+        encoding="utf-8",
+    )
+    evidence = engine.collect_evidence(project, feature)
+    assert any(e["domain"] == "backend" and e["file"].endswith("selected.graphql")
+               and e["match"] == "type Query" and e["line"] == 4 for e in evidence)
 
 
 def test_only_roles_listed_by_squad_roles(engine, project, fake_squad, monkeypatch):

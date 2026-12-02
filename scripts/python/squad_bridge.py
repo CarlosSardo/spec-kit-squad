@@ -33,7 +33,9 @@ ENGINE_VERSION = "2.0.0"
 MIN_SQUAD_VERSION = "2.0.0"
 ROUTING_SCHEMA = "speckit-squad-routing/v1"
 PROPOSAL_SCHEMA = "speckit-squad-team-proposal/v1"
+STATUS_EVIDENCE_SCHEMA = "speckit-squad-status/v1"
 ROUTING_FILE = "squad-routing.json"
+STATUS_EVIDENCE_FILE = "squad-status.json"
 ROUTING_START = "<!-- speckit-squad:routing:start -->"
 ROUTING_END = "<!-- speckit-squad:routing:end -->"
 ANNOTATION_RE = re.compile(r"\s*<!--\s*squad:agent=[^>]*?-->\s*$")
@@ -1367,24 +1369,137 @@ def _skip_line(line: str) -> bool:
             or re.search(r"\[[A-Z][A-Z0-9_ ]+\]", s) is not None)
 
 
+_EVIDENCE_BOUNDARY = re.compile(
+    r";|(?<=[.!?])\s+|\b(?:but|however|whereas|yet)\b|"
+    r"\b(?:and|then)\s+(?=(?:(?:we|it)\s+)?(?:uses?|using|deploy|run|build|provide|choose)\b)|"
+    r",\s*(?=(?:(?:we|it)\s+)?(?:uses?|using|deploy|run|build|provide|choose)\b|"
+    r"(?:(?:the|our|a)\s+)?[\w-]+\s+(?:uses?|requires?|provides?|deploys?|runs?|supports?|is|are)\b)", re.I)
+_NEGATIVE_EVIDENCE = re.compile(
+    r"\b(?:no|not(?!\s+only\b)|never|without|neither|cannot|can't|won't|"
+    r"do(?:es)?n't|isn't|aren't|wasn't|shouldn't|mustn't|"
+    r"avoid(?:ed|ing)?|exclud(?:e|ed|ing)|reject(?:ed|ing)?|"
+    r"out[- ]of[- ]scope|non[- ]goals?|instead of|rather than|"
+    r"alternatives?(?:\s+considered)?|not selected)\b", re.I)
+_NEGATIVE_AFTER = re.compile(
+    r"^\s*(?:[`*_)\]}]+\s*)*(?::\s*)?"
+    r"(?:(?:server|service|database|schema|api|endpoint|deployment|infrastructure)\s+)?"
+    r"(?:(?:is|are|was|were|be|remains?)\s+)?"
+    r"(?:no\b|none\b|n/?a\b|not\b|never\b|isn't\b|aren't\b|wasn't\b|unnecessary\b|unneeded\b|"
+    r"out[- ]of[- ]scope\b|exclud(?:ed|es)\b|reject(?:ed|s)\b|considered\b)", re.I)
+_EXCLUDED_HEADING = re.compile(
+    r"\b(?:out[- ]of[- ]scope|non[- ]goals?|exclusions?|rejected|"
+    r"alternatives?(?:\s+considered)?|considered options?|options? considered|"
+    r"not[- ](?:selected|used|in[- ]scope))\b", re.I)
+_ALTERNATIVE_LINE = re.compile(
+    r"^\s*[-*]?\s*[*_`]*(?:alternatives?(?:\s+considered)?|rejected alternatives?|"
+    r"out[- ]of[- ]scope|non[- ]goals?)[*_`]*\s*:", re.I)
+_SELECTED_CLAUSE = re.compile(
+    r"^\s*[*_`]*(?:decision|selected|chosen|approved|we\s+(?:selected|chose|approved)|use)\b", re.I)
+_AI_EMBEDDING_CONTEXT = re.compile(
+    r"\b(?:llms?|openai|gpt|rag|vector|semantic|machine learning|neural|langchain|"
+    r"pytorch|tensorflow|hugging ?face)\b|"
+    r"\b(?:text|word|sentence|document|image|ai)\s+embeddings?\b|"
+    r"\bembeddings?\s+(?:models?|vectors?|indexes?|indices|search|similarity|generation)\b|"
+    r"\b(?:generat\w*|comput\w*|produc\w*|stor\w*|index\w*)\s+"
+    r"(?:\w+\s+){0,2}embeddings?\b", re.I)
+_AI_PROMPT_CONTEXT = re.compile(
+    r"\b(?:llms?|openai|gpt|rag|chatbots?|agentic|"
+    r"(?:language|foundation|generative|chat|ml)\s+models?|"
+    r"(?:system|chat|few[- ]shot|ai)\s+prompts?|"
+    r"prompts?\s+(?:engineering|templates?|chains?|injection))\b", re.I)
+_DATABASE_CONTEXT = re.compile(
+    r"\b(?:database|db|sql|postgres(?:ql)?|mysql|mariadb|sqlite|mongo(?:db)?|redis|"
+    r"cosmos|dynamo|orm|sqlalchemy|prisma|alembic|entity framework|etl|data warehouse)\b", re.I)
+
+
+def _evidence_clause(line: str, start: int, end: int) -> Tuple[str, int, int]:
+    left, right = 0, len(line)
+    for boundary in _EVIDENCE_BOUNDARY.finditer(line):
+        if boundary.end() <= start:
+            left = boundary.end()
+        elif boundary.start() >= end:
+            right = boundary.start()
+            break
+    return line[left:right], start - left, end - left
+
+
+def _affirmative_evidence(line: str, start: int, end: int) -> bool:
+    clause, start, end = _evidence_clause(line, start, end)
+    before = re.sub(r"\([^()]*\)", "", clause[:start])
+    return not _NEGATIVE_EVIDENCE.search(before) and not _NEGATIVE_AFTER.search(clause[end:])
+
+
+def _local_database_mention(clause: str, start: int, end: int, term: str) -> bool:
+    if term.lower() not in ("database", "db"):
+        return False
+    before, after = clause[:start], clause[end:]
+    return bool(
+        re.search(r"\b(?:in[- ]memory|browser(?:'s)?|client[- ]side|localstorage)"
+                  r"(?:\s+[\w-]+){0,2}\s+$", before, re.I)
+        or re.search(r"^\s+(?:(?:is|are|runs?|stores?|uses?|lives?|resides?|kept|stored)\s+){1,2}"
+                     r"(?:(?:only|entirely)\s+)?(?:in\s+)?(?:browser(?:\s+storage)?|localstorage|memory)\b",
+                     after, re.I)
+    )
+
+
+def _domain_match_is_specific(domain: str, line: str, match: "re.Match[str]") -> bool:
+    clause, start, end = _evidence_clause(line, match.start(), match.end())
+    term = match.group().lower()
+    before = clause[:start].lower()
+    if domain == "ai" and term in ("embedding", "embeddings"):
+        return bool(_AI_EMBEDDING_CONTEXT.search(clause))
+    if domain == "ai" and term in ("prompt", "prompts"):
+        return bool(_AI_PROMPT_CONTEXT.search(clause))
+    if domain == "data" and term in ("schema", "migration", "migrations"):
+        return any(_affirmative_evidence(clause, m.start(), m.end())
+                   and not _local_database_mention(clause, m.start(), m.end(), m.group())
+                   for m in _DATABASE_CONTEXT.finditer(clause))
+    if domain == "data" and term in ("database", "db"):
+        return not _local_database_mention(clause, start, end, term)
+    if domain == "backend" and term in ("api", "apis", "rest", "restful", "graphql", "grpc"):
+        if re.search(r"\b(?:browser|storage|localstorage|dom|canvas|audio|web[- ]?audio|javascript|"
+                     r"clipboard|geolocation|graphics|external|third[- ]party|remote|public|"
+                     r"client[- ]side)(?:[- ]\w+){0,2}\s+$", before):
+            return False
+    if domain == "backend" and term == "server":
+        if (re.search(r"\b(?:static|local|dev|development)\s+$|http\.$", before)
+                or re.search(r"\b(?:serve|serving)\s+static files\b", line, re.I)):
+            return False
+    if domain == "backend" and term in ("endpoint", "endpoints"):
+        return bool(re.search(r"\b(?:api|rest|graphql|grpc|https?|service|routes?|url|requests?|"
+                              r"webhooks?|get|post|put|patch|delete)\b|/\w+", clause, re.I))
+    return True
+
+
 def _scan_lines(lines: Iterable[Tuple[int, str]], rel: str, feature: Optional[str],
                 domains: Iterable[str], out: List[Dict[str, Any]]) -> None:
     domains = list(domains)
+    excluded_heading: Optional[int] = None
     for lineno, line in lines:
+        heading = re.match(r"^\s*(#{1,6})\s+(.+?)\s*$", line)
+        if heading:
+            level = len(heading.group(1))
+            if excluded_heading is not None and level <= excluded_heading:
+                excluded_heading = None
+            if _EXCLUDED_HEADING.search(heading.group(2)):
+                excluded_heading = level
+            continue
+        if excluded_heading is not None:
+            continue
         if _skip_line(line):
             continue
+        alternative_line = bool(_ALTERNATIVE_LINE.search(line))
         for d in domains:
-            m = DOMAIN_RES[d].search(line)
-            if m:
+            for m in DOMAIN_RES[d].finditer(line):
+                if alternative_line and not _SELECTED_CLAUSE.search(_evidence_clause(line, m.start(), m.end())[0]):
+                    continue
+                if not _affirmative_evidence(line, m.start(), m.end()) or not _domain_match_is_specific(d, line, m):
+                    continue
                 out.append({
                     "domain": d, "file": rel, "line": lineno, "feature": feature,
                     "match": m.group(0), "snippet": re.sub(r"\s+", " ", line.strip())[:140],
                 })
-
-
-def _plan_storage(text: str) -> Optional[str]:
-    m = re.search(r"\*\*Storage\*\*\s*:\s*(.+)", text)
-    return m.group(1).strip() if m else None
+                break
 
 
 def collect_evidence(repo_root: Path, feature_dir: Path) -> List[Dict[str, Any]]:
@@ -1408,10 +1523,6 @@ def collect_evidence(repo_root: Path, feature_dir: Path) -> List[Dict[str, Any]]
             _scan_lines(enumerate(txt.splitlines(), start=1), rel(p), feature, all_domains, ev)
     dm = feature_dir / "data-model.md"
     if dm.is_file():
-        storage = (_plan_storage(plan_text) or "").lower()
-        if not re.match(r"^(n/?a|none|not applicable|-)\b", storage):
-            ev.append({"domain": "data", "file": rel(dm), "line": 1, "feature": feature, "match": "data-model.md",
-                       "snippet": "data-model.md present" + (f" (Storage: {storage[:60]})" if storage else "")})
         txt = _strip_html_comments(_read_text(dm))
         _scan_lines(enumerate(txt.splitlines(), start=1), rel(dm), feature, ["data", "security"], ev)
     contracts = feature_dir / "contracts"
@@ -1419,23 +1530,53 @@ def collect_evidence(repo_root: Path, feature_dir: Path) -> List[Dict[str, Any]]
         for cf in sorted(contracts.rglob("*")):
             if not cf.is_file():
                 continue
-            if re.search(r"openapi|swagger|\.graphql$|\.gql$|\.proto$|api", cf.name.lower()):
-                ev.append({"domain": "backend", "file": rel(cf), "line": 1, "feature": feature,
-                           "match": cf.name, "snippet": f"API contract {cf.name}"})
             if cf.suffix.lower() in (".md", ".yaml", ".yml", ".json", ".graphql", ".gql", ".proto", ".txt"):
                 lines = list(enumerate(_strip_html_comments(_read_text(cf)).splitlines(), start=1))[:400]
-                _scan_lines(lines, rel(cf), feature, ["backend", "security", "ai"], ev)
+                scan_lines = ([(n, re.sub(r"^(\s*)//\s*", r"\1# ", line)) for n, line in lines]
+                              if cf.suffix.lower() == ".proto" else lines)
+                _scan_lines(scan_lines, rel(cf), feature, ["backend", "security", "ai"], ev)
+                declaration = None
+                if cf.suffix.lower() in (".graphql", ".gql"):
+                    declaration = re.compile(r"^\s*((?:extend\s+)?type\s+(?:Query|Mutation|Subscription))\b", re.I)
+                elif cf.suffix.lower() == ".proto":
+                    declaration = re.compile(r"^\s*(service\s+[A-Za-z_]\w*)\s*\{", re.I)
+                if declaration:
+                    excluded = False
+                    for lineno, line in lines:
+                        comment = re.match(r"^\s*(?:#+|//|/\*+)\s*(.*?)\s*(?:\*/)?\s*$", line)
+                        if comment:
+                            if _EXCLUDED_HEADING.search(comment.group(1)):
+                                excluded = True
+                            elif re.match(r"^(?:decision|selected|approved|in[- ]scope)\b", comment.group(1), re.I):
+                                excluded = False
+                            continue
+                        if excluded:
+                            continue
+                        match = declaration.search(line)
+                        if match and _affirmative_evidence(line, match.start(1), match.end(1)):
+                            ev.append({"domain": "backend", "file": rel(cf), "line": lineno, "feature": feature,
+                                       "match": match.group(1), "snippet": line.strip()[:140]})
+                            break
     tasks_path = feature_dir / "tasks.md"
     if tasks_path.is_file():
         for t in parse_tasks(_read_text(tasks_path)):
             seen = set()
             for p in t["paths"]:
                 d = domain_for_path(p)
+                occurrence = re.search(re.escape(p), t["title"])
+                if occurrence and not _affirmative_evidence(t["title"], occurrence.start(), occurrence.end()):
+                    continue
+                if (d == "data" and re.search(r"(^|/)(models|entities|repositories)/", p, re.I)
+                        and not re.search(r"(^|/)(migrations?|db|database|schema|schemas|alembic|prisma|"
+                                          r"seeds?|sql)/|\.(?:sql|prisma)$", p, re.I)):
+                    continue
                 if d and d not in seen:
                     seen.add(d)
                     ev.append({"domain": d, "file": rel(tasks_path), "line": t["line"], "feature": feature,
                                "match": p, "snippet": f"{t['id']} {t['title']}"[:140]})
-            if "tester" not in seen and TEST_TASK_RE.search(t["title"]):
+            test_match = next((m for m in TEST_TASK_RE.finditer(t["title"])
+                               if _affirmative_evidence(t["title"], m.start(), m.end())), None)
+            if "tester" not in seen and test_match:
                 ev.append({"domain": "tester", "file": rel(tasks_path), "line": t["line"], "feature": feature,
                            "match": "test task", "snippet": f"{t['id']} {t['title']}"[:140]})
     return ev
@@ -1455,7 +1596,7 @@ def collect_constitution_evidence(repo_root: Path) -> List[Dict[str, Any]]:
 def _evidence_strings(items: List[Dict[str, Any]], limit: int = 8) -> List[str]:
     out, seen = [], set()
     for e in items:
-        s = f"{e['file']}:{e['line']}: {e['snippet']}"
+        s = f"{e['file']}:{e['line']}: {e['snippet']} [matched: {e['match']}]"
         if s not in seen:
             seen.add(s)
             out.append(s)
@@ -2537,13 +2678,237 @@ def cmd_decisions(ctx: Context, args) -> Dict[str, Any]:
     return result
 
 
+_CHECK_KINDS = {"synthetic", "live", "physical"}
+_CHECK_RESULTS = {"PASS", "FAIL", "INCONCLUSIVE"}
+_UNKNOWN_TEXT = re.compile(
+    r"^(?:n/?a|none|unknown|tbd|todo|pending|planned|missing|unavailable|unverified|unconfirmed|"
+    r"inconclusive|not (?:applicable|run|executed|checked|observed|verified|measured|"
+    r"performed|tested|available|provided))\b", re.I)
+
+
+def _status_object(value: Any, where: str, keys: Iterable[str]) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{where} must be an object")
+    unknown = sorted(set(value) - set(keys))
+    if unknown:
+        raise ValueError(f"{where} has unknown field(s): {', '.join(unknown)}")
+    return value
+
+
+def _status_list(value: Any, where: str) -> List[Any]:
+    if not isinstance(value, list):
+        raise ValueError(f"{where} must be an array")
+    return value
+
+
+def _status_string(value: Any, where: str, required: bool = True) -> Optional[str]:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{where} must be a string")
+    value = value.strip()
+    if not value:
+        if required:
+            raise ValueError(f"{where} must not be empty")
+        return None
+    return value
+
+
+def _status_json_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _invalid_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def _validate_status_evidence(data: Any, tasks: List[Dict[str, Any]], warnings: List[str]) -> Dict[str, Any]:
+    doc = _status_object(data, "status evidence", ("schema", "blockers", "stories"))
+    if doc.get("schema") != STATUS_EVIDENCE_SCHEMA:
+        raise ValueError(f"schema must be {STATUS_EVIDENCE_SCHEMA!r}")
+    task_ids = [t["id"] for t in tasks]
+    blockers: Dict[str, Dict[str, str]] = {}
+    for task_id, raw in _status_object(doc.get("blockers", {}), "blockers", task_ids).items():
+        if task_ids.count(task_id) != 1:
+            raise ValueError(f"blocker {task_id} has an ambiguous task ID")
+        block = _status_object(raw, f"blockers.{task_id}", ("reason", "evidence"))
+        blockers[task_id] = {
+            "reason": _status_string(block.get("reason"), f"blockers.{task_id}.reason"),
+            "evidence": _status_string(block.get("evidence"), f"blockers.{task_id}.evidence"),
+        }
+        if (_UNKNOWN_TEXT.fullmatch(blockers[task_id]["reason"])
+                or not _known_status_text(blockers[task_id]["evidence"])):
+            raise ValueError(f"blockers.{task_id} needs a known reason and evidence")
+        if next(t for t in tasks if t["id"] == task_id)["done"]:
+            warnings.append(f"{STATUS_EVIDENCE_FILE}: blocker for completed task {task_id} is stale")
+
+    stories_raw = doc.get("stories", {})
+    if not isinstance(stories_raw, dict):
+        raise ValueError("stories must be an object keyed by story ID")
+    stories: Dict[str, Any] = {}
+    for story_id, raw in stories_raw.items():
+        if not re.fullmatch(r"US\d+", story_id):
+            raise ValueError(f"invalid story ID {story_id!r}")
+        where = f"stories.{story_id}"
+        story = _status_object(raw, where, ("approval", "criteria", "checks"))
+        approval = _status_object(story.get("approval", {}), f"{where}.approval",
+                                  ("source", "complete", "spec_sha256", "plan_sha256", "quickstart_sha256"))
+        if "complete" in approval and not isinstance(approval["complete"], bool):
+            raise ValueError(f"{where}.approval.complete must be a boolean")
+        source = _status_string(approval.get("source"), f"{where}.approval.source", required=False)
+        hashes = {}
+        for key in ("spec_sha256", "plan_sha256", "quickstart_sha256"):
+            digest = _status_string(approval.get(key), f"{where}.approval.{key}", required=False)
+            if digest and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                raise ValueError(f"{where}.approval.{key} must be a SHA-256 hex digest")
+            hashes[key] = digest.lower() if digest else None
+        normalized_approval = {"source": source, "complete": approval.get("complete", False), **hashes}
+
+        criteria = []
+        criterion_ids = set()
+        for index, raw_criterion in enumerate(_status_list(story.get("criteria", []), f"{where}.criteria")):
+            cw = f"{where}.criteria[{index}]"
+            criterion = _status_object(raw_criterion, cw, ("id", "description", "required_checks"))
+            criterion_id = _status_string(criterion.get("id"), f"{cw}.id")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", criterion_id):
+                raise ValueError(f"{cw}.id is not a valid criterion ID")
+            if criterion_id in criterion_ids:
+                raise ValueError(f"{cw}.id duplicates criterion {criterion_id}")
+            criterion_ids.add(criterion_id)
+            required = _status_list(criterion.get("required_checks", []), f"{cw}.required_checks")
+            if any(not isinstance(kind, str) or kind not in _CHECK_KINDS for kind in required):
+                raise ValueError(f"{cw}.required_checks must contain only synthetic, live, or physical")
+            if len(set(required)) != len(required):
+                raise ValueError(f"{cw}.required_checks contains a duplicate")
+            criteria.append({"id": criterion_id,
+                             "description": _status_string(criterion.get("description"), f"{cw}.description"),
+                             "required_checks": required})
+
+        checks = []
+        check_keys = set()
+        for index, raw_check in enumerate(_status_list(story.get("checks", []), f"{where}.checks")):
+            cw = f"{where}.checks[{index}]"
+            check = _status_object(raw_check, cw, ("criterion", "kind", "result", "environment", "evidence"))
+            criterion_id = _status_string(check.get("criterion"), f"{cw}.criterion")
+            if criterion_id not in criterion_ids:
+                raise ValueError(f"{cw}.criterion {criterion_id!r} is not declared")
+            kind = _status_string(check.get("kind"), f"{cw}.kind")
+            if kind not in _CHECK_KINDS:
+                raise ValueError(f"{cw}.kind must be synthetic, live, or physical")
+            check_key = (criterion_id, kind)
+            if check_key in check_keys:
+                raise ValueError(f"{cw} duplicates the {kind} check for criterion {criterion_id}")
+            check_keys.add(check_key)
+            outcome = _status_string(check.get("result"), f"{cw}.result")
+            if outcome not in _CHECK_RESULTS:
+                raise ValueError(f"{cw}.result must be PASS, FAIL, or INCONCLUSIVE")
+            checks.append({"criterion": criterion_id, "kind": kind, "result": outcome,
+                           "environment": _status_string(check.get("environment"), f"{cw}.environment",
+                                                         required=False),
+                           "evidence": _status_string(check.get("evidence"), f"{cw}.evidence", required=False)})
+        stories[story_id] = {"approval": normalized_approval, "criteria": criteria, "checks": checks}
+    return {"blockers": blockers, "stories": stories}
+
+
+def _load_status_evidence(ctx: Context, tasks: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    empty: Dict[str, Any] = {"blockers": {}, "stories": {}}
+    if not ctx.feature_dir:
+        return empty, {"state": "unavailable", "path": None}
+    path = ctx.feature_dir / STATUS_EVIDENCE_FILE
+    info: Dict[str, Any] = {"state": "missing", "path": ctx.rel(path)}
+    if not path.exists() and not path.is_symlink():
+        return empty, info
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_status_json_object,
+                         parse_constant=_invalid_json_constant)
+        data = _validate_status_evidence(raw, tasks, ctx.warnings)
+    except (OSError, UnicodeError, ValueError) as exc:
+        error = f"invalid JSON: {exc}" if isinstance(exc, json.JSONDecodeError) else str(exc)
+        info.update({"state": "invalid", "error": error})
+        ctx.warnings.append(f"{ctx.rel(path)}: invalid status evidence: {error}")
+        return empty, info
+    info["state"] = "available"
+    return data, info
+
+
+def _known_status_text(value: Optional[str]) -> bool:
+    return bool(value and not _UNKNOWN_TEXT.search(value.strip()))
+
+
+def _file_sha256(path: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _acceptance_story(story_id: str, data: Dict[str, Any], feature_dir: Path) -> Dict[str, Any]:
+    approval = data.get("approval", {})
+    raw_criteria = data.get("criteria", [])
+    raw_checks = data.get("checks", [])
+    criteria = []
+    any_incomplete = False
+    for item in raw_criteria:
+        checks = [check for check in raw_checks if check["criterion"] == item["id"]]
+        verified = {check["kind"]: check for check in checks
+                    if check["result"] != "INCONCLUSIVE" and _known_status_text(check.get("evidence"))
+                    and _known_status_text(check.get("environment"))}
+        missing = [kind for kind in item["required_checks"] if kind not in verified]
+        incomplete = (not _known_status_text(item["description"]) or not item["required_checks"]
+                      or missing or len(verified) != len(checks))
+        any_incomplete = any_incomplete or bool(incomplete)
+        outcome = ("FAIL" if any(check["result"] == "FAIL" for check in verified.values()) else
+                   "INCONCLUSIVE" if incomplete else "PASS")
+        criteria.append({**item, "result": outcome, "missing_checks": missing, "checks": checks})
+    declared = ("INCONCLUSIVE" if not criteria or any_incomplete else
+                "FAIL" if any(c["result"] == "FAIL" for c in criteria) else "PASS")
+
+    reasons = []
+    coverage = "UNKNOWN"
+    if not criteria:
+        reasons.append("No approved criterion inventory was supplied.")
+    elif not approval.get("complete") or not _known_status_text(approval.get("source")):
+        reasons.append("Completeness of the approved criterion inventory is not attested.")
+    elif not approval.get("spec_sha256") or not approval.get("plan_sha256"):
+        reasons.append("Approval does not identify both spec.md and plan.md snapshots.")
+    else:
+        files = {"spec_sha256": "spec.md", "plan_sha256": "plan.md"}
+        quickstart = feature_dir / "quickstart.md"
+        if quickstart.exists() or approval.get("quickstart_sha256"):
+            files["quickstart_sha256"] = "quickstart.md"
+        current = {key: _file_sha256(feature_dir / name) for key, name in files.items()}
+        if "quickstart_sha256" in files and not approval.get("quickstart_sha256"):
+            reasons.append("Approval does not identify the existing quickstart.md snapshot.")
+        elif not all(current.values()):
+            reasons.append("An approved input snapshot is unavailable.")
+        elif any(approval[key] != value for key, value in current.items()):
+            coverage = "STALE"
+            reasons.append("An approved spec.md, plan.md, or quickstart.md snapshot has changed.")
+        else:
+            coverage = "ATTESTED"
+    if declared == "INCONCLUSIVE":
+        reasons.append("One or more declared criteria lack required, evidenced checks.")
+    if any(c["result"] == "FAIL" for c in criteria):
+        reasons.append("One or more declared criterion checks failed.")
+    outcome = declared if coverage == "ATTESTED" else "INCONCLUSIVE"
+    return {"story": story_id, "status": outcome, "declared_result": declared, "coverage": coverage,
+            "approval_source": approval.get("source"), "reasons": reasons, "criteria": criteria}
+
+
 def cmd_status(ctx: Context, args) -> Dict[str, Any]:
     health = run_health(ctx.cli, ctx.repo_root) if ctx.squad_initialized and ctx.cli.available else None
     roster = ctx.roster()
+    brief = bool(getattr(args, "brief", False))
     result: Dict[str, Any] = {
         "feature": ctx.feature_dir.name if ctx.feature_dir else None,
         "health": {"status": health.get("status"), "checks": health.get("checks", [])} if health else None,
         "squad_initialized": ctx.squad_initialized,
+        "brief": brief,
     }
     next_cmds: List[str] = []
     if not ctx.squad_initialized:
@@ -2552,41 +2917,81 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
         next_cmds.append("squad health --json  # fix failing checks, then speckit.squad.sync")
 
     agents: Dict[str, Dict[str, Any]] = {n: {"name": n, "role": roster.role_of(n), "done": 0, "total": 0}
-                                         for n in roster.names}
+                                        for n in roster.names}
     unrouted = []
     routing_source = None
     routing_stale = False
+    owner_source = "unavailable"
+    tasks: List[Dict[str, Any]] = []
+    assign: Dict[str, Dict[str, Any]] = {}
+    live: Dict[str, Dict[str, Any]] = {}
     if ctx.feature_dir and (ctx.feature_dir / "tasks.md").is_file():
         tasks = parse_tasks(_read_text(ctx.feature_dir / "tasks.md", required=True))
         saved = _read_json(ctx.feature_dir / ROUTING_FILE)
-        assign: Dict[str, Dict[str, Any]] = {}
         if isinstance(saved, dict) and saved.get("schema") == ROUTING_SCHEMA:
-            assign = {t["id"]: t for t in saved.get("tasks", [])}
             routing_source = ctx.rel(ctx.feature_dir / ROUTING_FILE)
-            stale = _routing_staleness(ctx, saved, tasks)
+            saved_tasks = saved.get("tasks", [])
+            if (not isinstance(saved_tasks, list)
+                    or any(not isinstance(t, dict) or not isinstance(t.get("id"), str)
+                           or not isinstance(t.get("agent"), str) or not t["agent"].strip() for t in saved_tasks)):
+                stale = ["invalid routing task entries"]
+            else:
+                saved_ids = [t["id"] for t in saved_tasks]
+                task_ids = [t["id"] for t in tasks]
+                if (len(set(saved_ids)) != len(saved_ids) or len(set(task_ids)) != len(task_ids)
+                        or set(saved_ids) != set(task_ids)):
+                    stale = ["routing task IDs differ from tasks.md"]
+                else:
+                    stale = _routing_staleness(ctx, saved, tasks)
+            if not stale:
+                assign = {t["id"]: t for t in saved_tasks}
             if stale:
                 routing_stale = True
                 ctx.warnings.append("stale squad-routing.json: " + "; ".join(stale) + "; re-run route")
                 next_cmds.append("speckit.squad.route  # " + "; ".join(stale))
                 assign = {}
+            else:
+                owner_source = "saved-routing"
         else:
             next_cmds.append("speckit.squad.route")
+        if owner_source != "saved-routing":
+            owner_source = "live-suggestion"
         live = {t["id"]: t for t in route_tasks(tasks, roster, ctx.config)}
-        for t in tasks:
-            r = assign.get(t["id"]) or live[t["id"]]
-            a = agents.setdefault(r["agent"], {"name": r["agent"], "role": r.get("role"), "done": 0, "total": 0})
-            a["total"] += 1
-            a["done"] += 1 if t["done"] else 0
-            if r.get("unrouted"):
-                unrouted.append({"id": t["id"], "title": t["title"], "agent": r["agent"]})
-        result["progress"] = {"done": sum(1 for t in tasks if t["done"]), "total": len(tasks)}
-    else:
-        result["progress"] = {"done": 0, "total": 0}
-        if ctx.feature_dir:
-            next_cmds.append("/speckit.tasks")
+    elif ctx.feature_dir:
+        next_cmds.append("/speckit.tasks")
+    evidence, result["status_evidence"] = _load_status_evidence(ctx, tasks)
+    if not brief:
+        for agent in agents.values():
+            agent["open_tasks"] = []
+    for t in tasks:
+        r = assign.get(t["id"]) or live[t["id"]]
+        a = agents.setdefault(r["agent"], {"name": r["agent"], "role": r.get("role"), "done": 0, "total": 0})
+        a["total"] += 1
+        a["done"] += 1 if t["done"] else 0
+        if not brief:
+            a.setdefault("open_tasks", [])
+            if not t["done"]:
+                a["open_tasks"].append({
+                    "id": t["id"], "title": t["title"], "story": t["story"], "phase": t["phase"],
+                    "line": t["line"], "blocker": evidence["blockers"].get(t["id"]),
+                })
+        if r.get("unrouted"):
+            unrouted.append({"id": t["id"], "title": t["title"], "agent": r["agent"]})
+    result["progress"] = {"done": sum(1 for t in tasks if t["done"]), "total": len(tasks)}
     result["agents"] = sorted(agents.values(), key=lambda a: (-a["total"], a["name"]))
     result["unrouted"] = unrouted
     result["routing_source"] = routing_source
+    result["ownership"] = {"kind": "planned", "source": owner_source}
+    result["contributor_attribution"] = None
+    story_ids = {t["story"] for t in tasks if t["story"]} | set(evidence["stories"])
+    stories = ([_acceptance_story(s, evidence["stories"].get(s, {}), ctx.feature_dir)
+                for s in sorted(story_ids, key=lambda value: (int(value[2:]), value))] if ctx.feature_dir else [])
+    result["acceptance"] = {
+        "counts": {outcome: sum(s["status"] == outcome for s in stories)
+                   for outcome in ("PASS", "FAIL", "INCONCLUSIVE")},
+    }
+    if not brief:
+        result["acceptance"]["stories"] = stories
 
     gaps = []
     result["retire_candidates"] = []
@@ -2600,7 +3005,7 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
     if routing_source and not routing_stale and result["progress"]["total"] > result["progress"]["done"]:
         next_cmds.append("speckit.squad.dispatch")
     result["next"] = next_cmds
-    if getattr(args, "brief", False):
+    if brief:
         result.pop("retire_candidates", None)
         if result["health"]:
             result["health"] = {"status": result["health"]["status"]}
@@ -2684,9 +3089,40 @@ def render_human(command: str, data: Dict[str, Any]) -> str:
     elif command == "status":
         h = data.get("health")
         w(f"Feature: {data['feature'] or '-'}   health: {h['status'] if h else 'n/a'}   "
-          f"progress: {data['progress']['done']}/{data['progress']['total']}")
+          f"checkbox progress: {data['progress']['done']}/{data['progress']['total']}")
+        w(f"Planned/routed owners ({data['ownership']['source']}; not contributors):")
         for a in data["agents"]:
             w(f"  {a['name']:<14} {a['done']}/{a['total']}")
+            for task in a.get("open_tasks", []):
+                block = task["blocker"]
+                blocker = (f"blocked: {block['reason']} (evidence: {block['evidence']})"
+                           if block else "blocker: unknown")
+                story_label = f" [{task['story']}]" if task["story"] else ""
+                w(f"    {task['id']}{story_label} {task['title']} [{blocker}]")
+        if not data.get("brief"):
+            w("Contributor attribution: unavailable")
+            w("Story acceptance (reported evidence, not checks executed by status):")
+            for story in data["acceptance"]["stories"]:
+                w(f"  {story['story']}: {story['status']} "
+                  f"(declared: {story['declared_result']}; coverage: {story['coverage']})")
+                if story["approval_source"]:
+                    w(f"    approval source: {story['approval_source']} (not independently verified)")
+                for reason in story["reasons"]:
+                    w(f"    {reason}")
+                for criterion in story["criteria"]:
+                    w(f"    {criterion['id']}: {criterion['result']} — {criterion['description']}")
+                    if criterion["missing_checks"]:
+                        w(f"      missing/unverified: {', '.join(criterion['missing_checks'])}")
+                    for check in criterion["checks"]:
+                        w(f"      {check['kind']}: {check['result']}; "
+                          f"environment: {check['environment'] or 'unknown'}; "
+                          f"evidence: {check['evidence'] or 'unavailable'}")
+            if not data["acceptance"]["stories"]:
+                w("  unavailable: no stories identified")
+        else:
+            counts = data["acceptance"]["counts"]
+            w(f"Acceptance (reported): PASS {counts['PASS']}, FAIL {counts['FAIL']}, "
+              f"INCONCLUSIVE {counts['INCONCLUSIVE']}")
         if data["unrouted"]:
             w("Unrouted: " + ", ".join(t["id"] for t in data["unrouted"]))
         if data["domain_gaps"]:

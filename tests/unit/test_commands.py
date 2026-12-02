@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -88,6 +90,37 @@ def test_infer_apply_route_dispatch_status_flow(run, fake_squad, project):
     assert status["unrouted"] == [{"id": "T016", "title": "Review performance of thumbnail rendering",
                                    "agent": "lead"}]
     assert status["domain_gaps"] == [] and status["routing_source"].endswith("squad-routing.json")
+
+
+def test_installed_workflow_preserves_approval_and_verification_gates(run, squad_team, project):
+    squad_team(("lead", "lead"))
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}), encoding="utf-8")
+    code, result = run("apply-team", "--plan", "plan.json", "--yes")
+    assert code == 0 and result["skill"]["installed"]
+    installed = project / ".squad/skills/speckit-workflow/SKILL.md"
+    template = REPO / "templates/skills/speckit-workflow/SKILL.md"
+    assert installed.read_bytes() == template.read_bytes()
+
+    def assert_gates():
+        text = installed.read_text(encoding="utf-8")
+        for gate in (
+            "obtain explicit user approval",
+            "report the task, blocker, required decision",
+            "Reporting a check, writing an acceptance report, and executing the check are different",
+            "A story is **PASS** only when every approved criterion and every required check",
+            "cannot silently substitute for",
+            "report the exact error",
+            "new disposable browser context/profile and a dedicated test origin",
+            "Never clear another origin or delete a user's data",
+        ):
+            assert gate in text, f"{installed}: missing safeguard {gate!r}"
+
+    assert_gates()
+    content = installed.read_text(encoding="utf-8")
+    installed.write_text(content.replace("A story is **PASS** only when", "A story is **PASS** whenever", 1),
+                         encoding="utf-8")
+    with pytest.raises(AssertionError, match="missing safeguard"):
+        assert_gates()
 
 
 def test_dispatch_copilot_labels(run, squad_team, project, monkeypatch):
@@ -327,6 +360,362 @@ def test_live_checkbox_progress_does_not_require_reroute(run, squad_team, projec
     assert code == 0 and status["progress"] == {"done": 2, "total": 16}
     assert not any(n.startswith("speckit.squad.route") for n in status["next"])
     assert routing.read_bytes() == before
+
+
+def _status_evidence(project):
+    feature = project / "specs/001-photo-albums"
+    digest = lambda name: hashlib.sha256((feature / name).read_bytes()).hexdigest()
+    return {
+        "schema": "speckit-squad-status/v1",
+        "blockers": {"T009": {"reason": "Awaiting approval", "evidence": "review record #17"}},
+        "stories": {
+            "US1": {
+                "approval": {
+                    "source": "Approved criterion inventory in review record #12",
+                    "complete": True,
+                    "spec_sha256": digest("spec.md"),
+                    "plan_sha256": digest("plan.md"),
+                    "quickstart_sha256": digest("quickstart.md"),
+                },
+                "criteria": [
+                    {"id": "AC1", "description": "Albums are ordered",
+                     "required_checks": ["synthetic", "live"]},
+                    {"id": "AC2", "description": "Output is usable on the device",
+                     "required_checks": ["physical"]},
+                ],
+                "checks": [
+                    {"criterion": "AC1", "kind": "synthetic", "result": "PASS",
+                     "environment": "Python 3", "evidence": "unit test run #31"},
+                    {"criterion": "AC1", "kind": "live", "result": "PASS",
+                     "environment": "Firefox on Linux", "evidence": "browser run #32"},
+                    {"criterion": "AC2", "kind": "physical", "result": "PASS",
+                     "environment": "Named device and display", "evidence": "manual observation #33"},
+                ],
+            }
+        },
+    }
+
+
+def _write_status_evidence(project, data):
+    path = project / "specs/001-photo-albums/squad-status.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_status_open_tasks_are_live_plans_not_authorship(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"), ("frontend", "frontend"), ("qa", "tester"))
+    _, routing = run("route")
+    tasks = project / "specs/001-photo-albums/tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("- [ ] T009", "- [X] T009")
+                     .replace("- [x] T001", "- [ ] T001"), encoding="utf-8")
+
+    code, status = run("status")
+    assert code == 0 and status["progress"] == {"done": 2, "total": 16}
+    assert status["ownership"]["kind"] == "planned" and status["ownership"]["source"] == "saved-routing"
+    assert status["contributor_attribution"] is None
+    expected_owner = next(t["agent"] for t in routing["tasks"] if t["id"] == "T001")
+    open_tasks = {a["name"]: a["open_tasks"] for a in status["agents"]}
+    task = next(t for t in open_tasks[expected_owner] if t["id"] == "T001")
+    assert task["title"] == "Create project structure per implementation plan in backend/ and frontend/"
+    assert task["blocker"] is None
+    assert all(t["id"] != "T009" for items in open_tasks.values() for t in items)
+    assert status["status_evidence"]["state"] == "missing"
+    stories = {story["story"]: story for story in status["acceptance"]["stories"]}
+    assert stories["US1"]["status"] == stories["US2"]["status"] == "INCONCLUSIVE"
+    assert stories["US1"]["coverage"] == "UNKNOWN"
+
+    out = subprocess.run([sys.executable, str(ENGINE_PATH), "status"], cwd=project, capture_output=True, text=True)
+    assert out.returncode == 0 and "Planned" in out.stdout and "T001" in out.stdout
+    assert "blocker: unknown" in out.stdout and "US1: INCONCLUSIVE" in out.stdout
+    assert "Contributor attribution: unavailable" in out.stdout
+
+
+def test_status_uses_current_suggestions_when_saved_routing_is_stale(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"), ("frontend", "frontend"))
+    run("route")
+    tasks = project / "specs/001-photo-albums/tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("backend/src/models/album.py",
+                                                              "frontend/src/Album.tsx"), encoding="utf-8")
+    _, status = run("status")
+    assert status["ownership"]["source"] == "live-suggestion"
+    frontend = next(a for a in status["agents"] if a["name"] == "frontend")
+    assert any(t["id"] == "T009" and "frontend/src/Album.tsx" in t["title"] for t in frontend["open_tasks"])
+    assert "speckit.squad.dispatch" not in status["next"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "duplicate", "invalid"])
+def test_status_does_not_label_damaged_routing_as_current(run, squad_team, project, damage):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    routing = project / "specs/001-photo-albums/squad-routing.json"
+    saved = json.loads(routing.read_text(encoding="utf-8"))
+    if damage == "missing":
+        saved["tasks"].pop()
+    elif damage == "duplicate":
+        saved["tasks"][-1] = dict(saved["tasks"][0])
+    else:
+        saved["tasks"][0].pop("agent")
+    routing.write_text(json.dumps(saved), encoding="utf-8")
+
+    code, status = run("status")
+    assert code == 0 and status["ownership"]["source"] == "live-suggestion"
+    assert any("routing task" in warning for warning in status["warnings"])
+    assert any(n.startswith("speckit.squad.route") for n in status["next"])
+    assert "speckit.squad.dispatch" not in status["next"]
+    assert sum(len(a["open_tasks"]) for a in status["agents"]) == 14
+
+
+def test_checked_tasks_do_not_prove_story_acceptance(run, squad_team, project):
+    squad_team(("lead", "lead"))
+    run("route")
+    tasks = project / "specs/001-photo-albums/tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("- [ ] T", "- [X] T"), encoding="utf-8")
+    _, status = run("status")
+    assert status["progress"] == {"done": 16, "total": 16}
+    assert all(story["status"] == "INCONCLUSIVE" for story in status["acceptance"]["stories"])
+
+
+def test_status_reports_explicit_blocker_and_attested_acceptance(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    _write_status_evidence(project, _status_evidence(project))
+    code, status = run("status")
+    assert code == 0 and status["status_evidence"]["state"] == "available"
+    backend = next(a for a in status["agents"] if a["name"] == "backend")
+    task = next(t for t in backend["open_tasks"] if t["id"] == "T009")
+    assert task["blocker"] == {"reason": "Awaiting approval", "evidence": "review record #17"}
+    stories = {item["story"]: item for item in status["acceptance"]["stories"]}
+    assert stories["US1"]["status"] == stories["US1"]["declared_result"] == "PASS"
+    assert stories["US1"]["coverage"] == "ATTESTED"
+    assert stories["US1"]["approval_source"] == "Approved criterion inventory in review record #12"
+    assert [item["id"] for item in stories["US1"]["criteria"]] == ["AC1", "AC2"]
+    assert stories["US2"]["status"] == "INCONCLUSIVE"
+    out = subprocess.run([sys.executable, str(ENGINE_PATH), "status"], cwd=project, capture_output=True, text=True)
+    assert out.returncode == 0 and "blocked: Awaiting approval" in out.stdout
+    assert "US1: PASS" in out.stdout and "coverage: ATTESTED" in out.stdout
+    assert "Firefox on Linux" in out.stdout and "browser run #32" in out.stdout
+    assert "approval source:" in out.stdout and "not independently verified" in out.stdout
+    _, brief = run("status", "--brief")
+    assert brief["progress"] == status["progress"]
+    assert all("open_tasks" not in agent for agent in brief["agents"])
+    assert "stories" not in brief["acceptance"] and brief["acceptance"]["counts"]["PASS"] == 1
+
+
+@pytest.mark.parametrize("change,declared,coverage", [
+    ("approval-missing", "PASS", "UNKNOWN"),
+    ("approval-incomplete", "PASS", "UNKNOWN"),
+    ("missing-criterion-check", "INCONCLUSIVE", "ATTESTED"),
+    ("synthetic-not-live", "INCONCLUSIVE", "ATTESTED"),
+    ("missing-evidence", "INCONCLUSIVE", "ATTESTED"),
+    ("missing-environment", "INCONCLUSIVE", "ATTESTED"),
+    ("placeholder-evidence", "INCONCLUSIVE", "ATTESTED"),
+    ("placeholder-description", "INCONCLUSIVE", "ATTESTED"),
+    ("empty-criteria", "INCONCLUSIVE", "UNKNOWN"),
+    ("missing-quickstart-approval", "PASS", "UNKNOWN"),
+    ("changed-spec", "PASS", "STALE"),
+    ("changed-plan", "PASS", "STALE"),
+    ("changed-quickstart", "PASS", "STALE"),
+])
+def test_status_never_passes_without_coverage_or_criterion_evidence(run, squad_team, project,
+                                                                      change, declared, coverage):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    story = sidecar["stories"]["US1"]
+    if change == "approval-missing":
+        story.pop("approval")
+    elif change == "approval-incomplete":
+        story["approval"]["complete"] = False
+    elif change == "missing-criterion-check":
+        story["checks"].pop()
+    elif change == "synthetic-not-live":
+        story["checks"] = [c for c in story["checks"] if c["kind"] != "live"]
+    elif change == "missing-evidence":
+        story["checks"][0].pop("evidence")
+    elif change == "missing-environment":
+        story["checks"][0].pop("environment")
+    elif change == "placeholder-evidence":
+        story["checks"][0]["evidence"] = "not executed"
+    elif change == "placeholder-description":
+        story["criteria"][0]["description"] = "TBD"
+    elif change == "empty-criteria":
+        story["criteria"] = []
+        story["checks"] = []
+    elif change == "missing-quickstart-approval":
+        story["approval"].pop("quickstart_sha256")
+    else:
+        filename = {"changed-spec": "spec.md", "changed-plan": "plan.md",
+                    "changed-quickstart": "quickstart.md"}[change]
+        path = project / "specs/001-photo-albums" / filename
+        path.write_text(path.read_text(encoding="utf-8") + "\nChanged after approval.\n", encoding="utf-8")
+    _write_status_evidence(project, sidecar)
+
+    code, status = run("status")
+    assert code == 0 and status["status_evidence"]["state"] == "available"
+    result = next(s for s in status["acceptance"]["stories"] if s["story"] == "US1")
+    assert result["declared_result"] == declared and result["coverage"] == coverage
+    assert result["status"] == "INCONCLUSIVE" and result["reasons"]
+    if change == "synthetic-not-live":
+        assert "live" in result["criteria"][0]["missing_checks"]
+
+
+def test_status_reports_failure_and_incomplete_failure_separately(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    sidecar["stories"]["US1"]["checks"][1]["result"] = "FAIL"
+    _write_status_evidence(project, sidecar)
+    _, status = run("status")
+    story = next(s for s in status["acceptance"]["stories"] if s["story"] == "US1")
+    assert story["status"] == story["declared_result"] == "FAIL"
+    assert story["criteria"][0]["result"] == "FAIL"
+    sidecar["stories"]["US1"]["checks"].pop()
+    _write_status_evidence(project, sidecar)
+    _, status = run("status")
+    story = next(s for s in status["acceptance"]["stories"] if s["story"] == "US1")
+    assert story["status"] == "INCONCLUSIVE" and story["criteria"][0]["result"] == "FAIL"
+
+
+@pytest.mark.parametrize("missing_field", [None, "evidence", "environment"])
+def test_status_preserves_only_evidenced_failures_when_other_checks_are_missing(
+        run, squad_team, project, missing_field):
+    squad_team(("lead", "lead"))
+    run("route")
+    sidecar = _status_evidence(project)
+    checks = sidecar["stories"]["US1"]["checks"]
+    checks[0]["result"] = "FAIL"
+    if missing_field:
+        checks[0].pop(missing_field)
+    checks.pop(1)  # AC1's live check is missing, regardless of the synthetic result.
+    _write_status_evidence(project, sidecar)
+
+    code, status = run("status")
+    assert code == 0
+    story = next(s for s in status["acceptance"]["stories"] if s["story"] == "US1")
+    criterion = next(c for c in story["criteria"] if c["id"] == "AC1")
+    assert story["coverage"] == "ATTESTED"
+    assert story["status"] == story["declared_result"] == "INCONCLUSIVE"
+    if missing_field:
+        assert criterion["result"] == "INCONCLUSIVE"
+        assert criterion["missing_checks"] == ["synthetic", "live"]
+        assert "One or more declared criterion checks failed." not in story["reasons"]
+    else:
+        assert criterion["result"] == "FAIL"
+        assert criterion["missing_checks"] == ["live"]
+        assert "One or more declared criterion checks failed." in story["reasons"]
+        out = subprocess.run([sys.executable, str(ENGINE_PATH), "status"], cwd=project,
+                             capture_output=True, text=True)
+        assert out.returncode == 0
+        assert "US1: INCONCLUSIVE" in out.stdout and "AC1: FAIL" in out.stdout
+        assert "missing/unverified: live" in out.stdout
+
+
+@pytest.mark.parametrize("with_quickstart", [False, True])
+def test_readme_approval_hash_example_handles_optional_quickstart(project, with_quickstart):
+    feature = project / "specs/001-photo-albums"
+    if not with_quickstart:
+        (feature / "quickstart.md").unlink()
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    example = readme.split("For example, compute the hashes from the feature directory", 1)[1]
+    snippet = example.split("```sh\n", 1)[1].split("\n```", 1)[0]
+    command = shlex.split(snippet.replace("\\\n", " "))
+    assert command[:2] == ["python3", "-c"]
+    command[0] = sys.executable
+    result = subprocess.run(command, cwd=feature, capture_output=True, text=True, check=True)
+    hashes = {name: digest for digest, name in (line.split(" ", 1) for line in result.stdout.splitlines())}
+    names = ["spec.md", "plan.md"] + (["quickstart.md"] if with_quickstart else [])
+    assert hashes == {name: hashlib.sha256((feature / name).read_bytes()).hexdigest() for name in names}
+
+
+def test_status_does_not_require_a_nonexistent_quickstart(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    sidecar["stories"]["US1"]["approval"].pop("quickstart_sha256")
+    (project / "specs/001-photo-albums/quickstart.md").unlink()
+    _write_status_evidence(project, sidecar)
+    _, status = run("status")
+    story = next(s for s in status["acceptance"]["stories"] if s["story"] == "US1")
+    assert story["coverage"] == "ATTESTED" and story["status"] == "PASS"
+
+
+def test_status_surfaces_stale_blocker_for_completed_task(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    sidecar["blockers"]["T001"] = sidecar["blockers"].pop("T009")
+    _write_status_evidence(project, sidecar)
+    _, status = run("status")
+    assert status["status_evidence"]["state"] == "available"
+    assert any("completed task T001" in warning for warning in status["warnings"])
+    assert all(t["id"] != "T001" for agent in status["agents"] for t in agent["open_tasks"])
+
+
+def test_status_accepts_a_specific_pending_blocker(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    sidecar["blockers"]["T009"]["reason"] = "Pending API approval"
+    _write_status_evidence(project, sidecar)
+    _, status = run("status")
+    backend = next(a for a in status["agents"] if a["name"] == "backend")
+    task = next(t for t in backend["open_tasks"] if t["id"] == "T009")
+    assert task["blocker"]["reason"] == "Pending API approval"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="creating symlinks may require privileges")
+def test_status_reports_broken_sidecar_symlink(run, squad_team, project):
+    squad_team(("lead", "lead"))
+    run("route")
+    (project / "specs/001-photo-albums/squad-status.json").symlink_to("missing-status.json")
+    code, status = run("status")
+    assert code == 0 and status["status_evidence"]["state"] == "invalid"
+    assert any("squad-status.json" in warning for warning in status["warnings"])
+
+
+@pytest.mark.parametrize("change,description", [
+    ("bad-json", "JSON"),
+    ("bad-schema", "schema"),
+    ("unknown-field", "unknown"),
+    ("duplicate-check", "duplicate"),
+    ("unknown-criterion", "criterion"),
+    ("unknown-task", "T999"),
+    ("bad-result", "result"),
+    ("unknown-blocker-evidence", "known reason and evidence"),
+    ("duplicate-json-key", "duplicate JSON key"),
+])
+def test_status_does_not_silently_ignore_invalid_evidence(run, squad_team, project, change, description):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    run("route")
+    sidecar = _status_evidence(project)
+    story = sidecar["stories"]["US1"]
+    if change == "bad-schema":
+        sidecar["schema"] = "unknown"
+    elif change == "unknown-field":
+        story["critera"] = []
+    elif change == "duplicate-check":
+        story["checks"].append(dict(story["checks"][0]))
+    elif change == "unknown-criterion":
+        story["checks"][0]["criterion"] = "missing"
+    elif change == "unknown-task":
+        sidecar["blockers"]["T999"] = sidecar["blockers"].pop("T009")
+    elif change == "bad-result":
+        story["checks"][0]["result"] = "MAYBE"
+    elif change == "unknown-blocker-evidence":
+        sidecar["blockers"]["T009"]["evidence"] = "unknown"
+    path = _write_status_evidence(project, sidecar)
+    if change == "bad-json":
+        path.write_text('{"schema": ', encoding="utf-8")
+    elif change == "duplicate-json-key":
+        path.write_text('{"schema":"speckit-squad-status/v1","schema":"speckit-squad-status/v1"}',
+                        encoding="utf-8")
+
+    code, status = run("status", "--brief")
+    assert code == 0 and status["progress"] == {"done": 2, "total": 16}
+    assert status["status_evidence"]["state"] == "invalid"
+    assert description.lower() in status["status_evidence"]["error"].lower()
+    assert any("squad-status.json" in warning for warning in status["warnings"])
+    assert run("dispatch-plan")[0] == 0
 
 
 def test_route_preserves_bytes_mtime_and_timestamp_on_noop(run, engine, squad_team, project, monkeypatch):

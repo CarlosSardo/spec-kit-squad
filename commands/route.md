@@ -8,11 +8,12 @@ scripts:
 
 # Squad Bridge: Route
 
-Assign every task in the active feature's `tasks.md` to a registered Squad
-agent and write `<feature_dir>/squad-routing.json` (schema
+Plan a registered Squad agent owner for every task in the active feature's
+`tasks.md` and write `<feature_dir>/squad-routing.json` (schema
 `speckit-squad-routing/v1`). Routing order: `routing.ownership` globs from the
 config → built-in path heuristics → keywords → `routing.unrouted` (default
-`lead`). Also runs from the `after_tasks` hook.
+`lead`). A routed owner is not evidence of who implemented or verified a task.
+Also runs from the `after_tasks` hook.
 
 ## User Input
 
@@ -37,7 +38,7 @@ Exit `1` = usage/prerequisite error (show `error` + `hint`, stop).
 1. **Route**: run `{SCRIPT}` (plus flags) from the repo root and parse the JSON.
    - No `tasks.md` → tell the user to run `__SPECKIT_COMMAND_TASKS__` first; stop.
    - No `.squad/` → tell the user to run `__SPECKIT_COMMAND_SQUAD_INIT__` first; stop.
-2. **Summarize** `tasks[]` grouped by `agent` (Agent | Open | Done | Parallel `[P]` |
+2. **Summarize** `tasks[]` grouped by planned `agent` (Planned owner | Open | Done | Parallel `[P]` |
    Copilot-fit), then list low-`confidence` and fallback-routed tasks with their
    `reason` so the user can correct them.
 3. **Gaps**: if many tasks fell back to `routing.unrouted`, or a path area has no

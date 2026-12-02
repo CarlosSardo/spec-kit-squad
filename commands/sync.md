@@ -12,6 +12,11 @@ Keep the Squad team aligned with the technical domains of **every** feature
 (the union over `specs/*`: `plan.md` Technical Context, `research.md`,
 `data-model.md`, `contracts/`, `quickstart.md`, task paths, and the
 constitution). `spec.md` alone is never used — it is tech-agnostic.
+Inference uses affirmative, scoped evidence; rejected alternatives and
+negations are not positive evidence. A data model or browser/in-memory state
+alone does not imply a database specialist, and ordinary embedding of content
+does not imply AI. Evidence includes a file, line, and matched term. These are
+conservative heuristics, not a proof of semantic intent; review the proposal.
 Also runs from the `after_plan` hook. (`speckit.squad.generate` is an alias.)
 
 ## User Input
