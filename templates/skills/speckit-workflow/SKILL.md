@@ -55,6 +55,8 @@ The active feature is `.specify/feature.json` → `feature_directory` (or the
 - The trailing path is the file you are expected to touch.
 - Route by the implementation target, not a referenced configuration, example,
   or dependency path embedded in the task text.
+- Citation-only paths appear as `reference_paths`; tasks whose true targets
+  span owners should expose the ambiguity rather than claim full confidence.
 - `<!-- squad:agent=… -->` — routing annotation; `squad-routing.json` holds the same data
   (`agent`, `reason`, `confidence`, `copilot_fit`).
 - Respect ordering: a task may depend on earlier tasks in its phase (e.g. "depends on T012, T013").
@@ -106,6 +108,9 @@ Re-run sync as plans evolve. Re-run route after task content, routing policy,
 or roster changes; an unchanged run preserves the existing routing artifact
 without timestamp-only churn. Dispatch requires current routing, not merely
 matching task IDs, and refuses stale assignments until route is re-run.
+Legacy routing without input fingerprints also requires rerouting.
+Checkbox/annotation-only edits do not invalidate routing; dispatch uses the
+live completion flags. Status recommends rerouting when inputs drift.
 
 ## Examples
 

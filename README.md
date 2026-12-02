@@ -225,8 +225,12 @@ ownership globs, then file-path heuristics, then keywords, then the `unrouted`
 fallback (`lead` by default). It writes `specs/<feature>/squad-routing.json`.
 Implementation targets take precedence over referenced configuration,
 documentation examples, and dependency paths in the same task.
+Citation paths are recorded as `reference_paths`, not ownership targets.
+If true implementation targets span owners, routing explains the ambiguity
+instead of reporting full confidence.
 `--annotate` also appends `<!-- squad:agent=<name> -->` to each task line.
 Running it again with unchanged inputs produces no diff, including timestamps.
+An unchanged run also preserves the routing file's modification time.
 
 **`dispatch`** matches routed tasks to GitHub issues titled `T001: …` and adds
 `squad` and `squad:<agent>`. It adds `squad:copilot` to suitable tasks when
@@ -238,6 +242,12 @@ whose title starts with the task ID and whose author is you or a repository
 collaborator; look-alikes and duplicate matches are reported, never labeled.
 Dispatch refuses stale routing after task content, roster, or routing-policy
 changes, even if task IDs still match. Re-run route before dispatching.
+Routing records `input_fingerprints` for normalized task semantics, routing
+configuration (including ownership-rule order), and roster roles/status/kind.
+Legacy files without fingerprints also require rerouting. Checkbox-only and
+annotation-only edits do not invalidate routing; dispatch reads current task
+completion flags. A stale `dispatch-plan` exits with an error and reroute hint,
+not an executable label plan.
 
 **`decisions`** extracts constitution principles and the active feature's
 `research.md` Decision/Rationale blocks (every feature's with `--all-features`)
@@ -267,6 +277,7 @@ converge before implementation exists.
 **`status`** is read-only. It reports `squad health --json`, task progress per
 agent (from the `tasks.md` checkboxes), unrouted tasks, domain gaps, and the
 next commands to run.
+It explicitly recommends rerouting when routing inputs have drifted.
 
 Recommendations are lifecycle guidance: establish planning evidence, confirm
 team changes with sync, refresh routing when inputs change, then dispatch.
