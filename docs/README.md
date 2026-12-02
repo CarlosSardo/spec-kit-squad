@@ -78,7 +78,7 @@ flags, exit codes, and rules.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `test.yml` | Pushes to non-main branches, PRs to `main`, weekly schedule | Unit tests on Linux and Windows (Python 3.11), integration against the real Squad CLI, e2e on both OSes against the minimum and latest Spec Kit; `CI result` aggregates them |
+| `test.yml` | Pushes to non-main branches, PRs to `main`, weekly schedule | Unit tests on Linux and Windows (Python 3.11), integration against the real Squad CLI, e2e on Linux against the minimum and latest Spec Kit (bash and PowerShell launchers) and on Windows against the minimum (PowerShell); `CI result` aggregates them |
 | `lint.yml` | Pushes to non-main branches, PRs to `main` | yamllint, markdownlint, ShellCheck, PSScriptAnalyzer, actionlint; `Lint result` aggregates them |
 | `release.yml` | Pushes to `main` that change shipped files | semantic-release: changelog, version bump, README release URL, tag, GitHub Release |
 | `catalog-submit.yml` | Release published, manual dispatch | Files the Spec Kit catalog submission issue |

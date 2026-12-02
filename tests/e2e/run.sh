@@ -523,7 +523,8 @@ if [[ $RUN_SDK == 1 ]]; then
   engine infer-team-sdk -- infer-team --json --out "$WORK/plan-sdk.json"
   rc=0
   (cd "$PROJECT" && ${ENGINE_RUN[@]+"${ENGINE_RUN[@]}"} "./$ENGINE_REL" apply-team --plan "$WORK/plan-sdk.json" --yes --json) >"$ART/apply-team-sdk.json" 2>"$ART/apply-team-sdk.err" || rc=$?
-  check "apply-team (SDK) exits 0 or 2 (health gate), got $rc" test "$rc" -eq 0 -o "$rc" -eq 2
+  check "apply-team (SDK) exits 0, 2 (health gate) or 3 (squad build failed), got $rc" \
+    test "$rc" -eq 0 -o "$rc" -eq 2 -o "$rc" -eq 3
   check_jq "apply-team (SDK) emits sdk_guidance" "$ART/apply-team-sdk.json" '.sdk_guidance != null'
   check_jq "apply-team (SDK) guidance mentions defineAgent" "$ART/apply-team-sdk.json" '.sdk_guidance | tostring | test("defineAgent")'
   registry_sdk_after=$(jq '.agents | length' "$PROJECT/.squad/casting/registry.json" 2>/dev/null || echo 0)

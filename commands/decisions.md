@@ -9,8 +9,9 @@ scripts:
 # Squad Bridge: Decisions
 
 Make the project's governing choices visible to every Squad agent: principles
-from `.specify/memory/constitution.md` and Decision/Rationale blocks from each
-feature's `research.md`. Persistence always respects Squad's state backend.
+from `.specify/memory/constitution.md` and Decision/Rationale blocks from the
+active feature's `research.md` (every feature's with `--all-features`).
+Persistence always respects Squad's state backend.
 Also runs from the `after_constitution` hook.
 
 ## User Input
@@ -20,7 +21,8 @@ $ARGUMENTS
 ```
 
 You **MUST** consider the user input before proceeding (if not empty).
-Recognized flags: `--yes` (skip confirmation), `--feature-dir <path>`.
+Recognized flags: `--yes` (skip confirmation), `--feature-dir <path>`,
+`--all-features` (include every feature's `research.md`).
 
 ## Engine
 

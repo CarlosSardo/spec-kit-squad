@@ -47,6 +47,11 @@ def test_version_is_semver(manifest):
     assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["extension"]["version"])
 
 
+def test_engine_version_matches_manifest(manifest, engine):
+    assert engine.ENGINE_VERSION == manifest["extension"]["version"], \
+        "ENGINE_VERSION is bumped by .releaserc.json prepareCmd together with extension.yml"
+
+
 def test_speckit_minimum_matches_ci(manifest):
     workflow = (REPO / ".github/workflows/test.yml").read_text(encoding="utf-8")
     match = re.search(r"^\s*SPECKIT_MIN_REF:\s*[\"']?v?([\d.]+)", workflow, re.M)

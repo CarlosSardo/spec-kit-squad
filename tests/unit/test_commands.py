@@ -176,6 +176,78 @@ def test_apply_team_sdk_health_gate_exit_2(run, squad_team, project, fake_squad,
     assert not any(c[0] == "hire" for c in fake_squad())
 
 
+def test_apply_team_failed_hire_is_partial_failure(run, squad_team, project, monkeypatch):
+    squad_team(("lead", "lead"))
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": [{"name": "qa", "role": "tester"}]}}),
+                                       encoding="utf-8")
+    monkeypatch.setenv("FAKE_SQUAD_HIRE_FAIL", "qa")
+    code, data = run("apply-team", "--plan", "plan.json", "--yes")
+    assert data["health"]["status"] == "pass"  # health alone would have reported success
+    assert code == 3 and data["ok"] is False and data["hired"] == []
+    assert data["failed_actions"] == ["squad hire --name qa --role tester"] and "squad hire" in data["error"]
+    assert [a["status"] for a in data["actions"] if a["action"] == "hire"] == ["failed"]
+
+
+def test_route_refuses_without_squad_team(run, fake_squad, project):
+    tasks = project / "specs/001-photo-albums/tasks.md"
+    before = tasks.read_bytes()
+    code, data = run("route", "--annotate")
+    assert code == 1 and data["ok"] is False and "speckit.squad.init" in data["hint"]
+    assert not (project / "specs/001-photo-albums/squad-routing.json").exists() and tasks.read_bytes() == before
+
+
+def test_route_rejects_non_utf8_tasks_without_writing(run, squad_team, project):
+    squad_team(("lead", "lead"))
+    run("route")
+    routing = project / "specs/001-photo-albums/squad-routing.json"
+    saved = routing.read_bytes()
+    tasks = project / "specs/001-photo-albums/tasks.md"
+    tasks.write_bytes(tasks.read_bytes() + "- [ ] T099 caf\u00e9 in src/x.py\n".encode("latin-1"))
+    broken = tasks.read_bytes()
+    for args in (["route"], ["route", "--annotate"], ["status"], ["dispatch-plan"]):
+        code, data = run(*args)
+        assert code == 1 and data["ok"] is False and "not valid UTF-8" in data["error"], args
+    assert routing.read_bytes() == saved and tasks.read_bytes() == broken
+
+
+def test_routing_reused_with_changed_roster_warns(run, squad_team, project, fake_squad):
+    squad_team(("lead", "lead"))
+    run("route")
+    code, data = run("dispatch-plan")
+    assert code == 0 and data["next"] == [] and not any("roster" in w for w in data["warnings"])
+    subprocess.run([sys.executable, str(REPO / "tests/unit/fake_squad.py"), "hire", "--name", "backend", "--role",
+                    "backend"], cwd=project, check=True)
+    code, data = run("dispatch-plan")
+    assert code == 0 and data["next"] == ["speckit.squad.route"]
+    assert any("re-run route" in w and "backend" in w for w in data["warnings"])
+    code, status = run("status")
+    assert any(n.startswith("speckit.squad.route") and "roster" in n for n in status["next"])
+    run("route")
+    code, data = run("dispatch-plan")
+    assert data["next"] == []
+
+
+def test_apply_team_keeps_crlf_routing_md(run, squad_team, project):
+    squad = squad_team(("lead", "lead"))
+    routing = squad / "routing.md"
+    routing.write_bytes(routing.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    (project / "plan.json").write_text(json.dumps({"proposal": {"add": []}}), encoding="utf-8")
+    code, data = run("apply-team", "--plan", "plan.json", "--yes")
+    raw = routing.read_bytes()
+    assert code == 0 and data["routing"]["changed"]
+    assert b"(Spec Kit) | lead |" in raw and raw.count(b"\n") == raw.count(b"\r\n")
+
+
+def test_squad_cli_quoted_path_and_windows_split(engine, tmp_path):
+    cli = tmp_path / "Program Files" / "squad.py"
+    cli.parent.mkdir()
+    cli.write_text("", encoding="utf-8")
+    resolved = engine.resolve_squad_cli(tmp_path, {"SQUAD_CLI": f'"{cli}"'})
+    assert resolved.argv == [sys.executable, str(cli)]
+    parts = engine._split_command(r'"C:\Program Files\nodejs\node.exe" "C:\a b\squad.mjs" --x', posix=False)
+    assert parts == [r"C:\Program Files\nodejs\node.exe", r"C:\a b\squad.mjs", "--x"]
+
+
 def test_error_contract(run, fake_squad):
     code, data = run("route", "--feature-dir", "specs/999-missing")
     assert code == 1 and data["ok"] is False and data["error"] and "hint" in data
@@ -200,7 +272,8 @@ LAUNCHERS = [
 
 
 @pytest.mark.parametrize("launcher", LAUNCHERS)
-def test_launcher_text_json_and_utf8(project, fake_squad, launcher):
+def test_launcher_text_json_and_utf8(project, squad_team, launcher):
+    squad_team(("lead", "lead"))
     plan = project / "specs/001-photo-albums/plan.md"
     plan.write_text(plan.read_text(encoding="utf-8") + "\n## Technical Context\n**Storage**: PostgreSQL \u2014 caf\u00e9 \u2713\n",
                     encoding="utf-8")

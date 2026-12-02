@@ -7,6 +7,7 @@ appended (as a JSON array) to the file named by $FAKE_SQUAD_LOG, if set.
 Set FAKE_SQUAD_ROLES to a comma-separated list to restrict `squad roles`.
 Set FAKE_SQUAD_BUILD_FAIL=1 to make `build` (and `build --check`) fail like squad 2.0.0 on a fresh `init --sdk`;
 FAKE_SQUAD_BUILD_FAIL=check fails only `build --check` (stale markdown that `squad build` regenerates).
+Set FAKE_SQUAD_HIRE_FAIL to a comma-separated list of agent names (or 1 for all) to make `hire` fail for them.
 """
 import json
 import os
@@ -139,6 +140,10 @@ def main(argv):
         return 0
     if cmd in ("hire", "cast"):
         name, role = opt(argv, "--name"), opt(argv, "--role")
+        hire_fail = os.environ.get("FAKE_SQUAD_HIRE_FAIL", "")
+        if hire_fail == "1" or name in hire_fail.split(","):
+            print(f"✗ Failed to hire {name}: simulated failure", file=sys.stderr)
+            return 1
         reg = registry()
         if not name or name in reg["agents"]:
             print(f"Agent {name} already exists", file=sys.stderr)

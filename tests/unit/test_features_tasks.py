@@ -88,6 +88,14 @@ def test_extract_paths(engine, text, expected):
     assert engine.extract_paths(text) == expected
 
 
+def test_annotate_skips_tasks_in_comment_blocks(engine):
+    text = "<!--\n- [ ] T001 Example task in src/a.py\n-->\n- [ ] T001 Real task in src/a.py\n"
+    assert [t["line"] for t in engine.parse_tasks(text)] == [4]
+    out, changed = engine.annotate_tasks(text, {"T001": "backend"})
+    assert changed == 1 and out.splitlines()[1] == "- [ ] T001 Example task in src/a.py"
+    assert out.splitlines()[3].endswith("<!-- squad:agent=backend -->")
+
+
 def test_annotate_is_idempotent_and_preserves_layout(engine):
     text = ("# Tasks\r\n\r\n- [ ] T001 [P] Do a in src/a.py\r\n"
             "- [x] T002 Do b <!-- squad:agent=old -->\r\nnot a task\r\n")

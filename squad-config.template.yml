@@ -30,10 +30,12 @@ squad:
     # Agent (role id) that receives tasks nothing else matches.
     unrouted: lead
     # Explicit path ownership; the first matching glob wins. Values are agent names.
+    # Always quote globs. To use, replace `ownership: {}` with, e.g.:
+    #   ownership:
+    #     "src/web/**": frontend
+    #     "src/api/**": backend
+    #     "*.sql": data
     ownership: {}
-    #   "src/web/**": frontend
-    #   "src/api/**": backend
-    #   "infra/**": devops
 
   dispatch:
     # true => add the squad:copilot label to copilot-fit tasks when @copilot is on
@@ -41,9 +43,11 @@ squad:
     copilot: false
 
   # Optional model settings merged into .squad/config.json (only keys you set).
+  # To use, replace `models: {}` with, e.g.:
+  #   models:
+  #     default_model: claude-sonnet-4.6        # -> defaultModel
+  #     model_profile: balanced                 # -> modelProfile (quality-first, balanced, economy)
+  #     agent_overrides: { lead: claude-opus-4.6 }        # -> agentModelOverrides
+  #     reasoning_effort: medium                # -> defaultReasoningEffort
+  #     agent_reasoning_overrides: { lead: high }         # -> agentReasoningEffortOverrides
   models: {}
-  #   default_model: claude-sonnet-4.6        # -> defaultModel
-  #   model_profile: balanced                 # -> modelProfile (quality-first, balanced, economy)
-  #   agent_overrides: { lead: claude-opus-4.6 }        # -> agentModelOverrides
-  #   reasoning_effort: medium                # -> defaultReasoningEffort
-  #   agent_reasoning_overrides: { lead: high }         # -> agentReasoningEffortOverrides

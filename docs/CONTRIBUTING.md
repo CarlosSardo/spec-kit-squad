@@ -90,6 +90,7 @@ python3 scripts/python/squad_bridge.py <subcommand> [--json] [--repo-root PATH] 
 | `0` | Success |
 | `1` | Usage or prerequisite error. Prints `{"ok": false, "error": …, "hint": …}`. |
 | `2` | The `squad health --json` gate failed |
+| `3` | `apply-team` partly applied: health passed, but a Squad command (`hire`, `roster add`, `build`) failed. Prints `failed_actions`. |
 
 The Squad CLI is resolved from `$SQUAD_CLI`, then `squad` on `PATH`, then
 `.squad/squad.mjs`, then `npx -y @bradygaster/squad-cli@2.0.0` (only when

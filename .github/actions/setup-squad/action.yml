@@ -27,7 +27,8 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
-    - uses: astral-sh/setup-uv@v10.4.1
+    # Third-party action pinned to a commit SHA (tags are mutable).
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       with:
         python-version: ${{ inputs.python-version }}
 

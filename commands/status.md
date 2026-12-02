@@ -25,8 +25,9 @@ only), `--feature-dir <path>`.
 ## Steps
 
 1. **Collect**: run `{SCRIPT}` (plus flags) from the repo root and parse the
-   JSON. Exit `1` → show `error` + `hint` and stop (no `.squad/` → suggest
-   `__SPECKIT_COMMAND_SQUAD_INIT__`).
+   JSON. Exit `1` → show `error` + `hint` and stop. When the project has no
+   Squad team yet, the engine still exits `0` and its `next` steps start with
+   `init` → suggest `__SPECKIT_COMMAND_SQUAD_INIT__`.
 2. **Health**: one line with the overall `squad health` status; list each
    failing/warning check with its message. Suggest `squad doctor` on failure.
    Never "fix" checks by hand-editing `.squad/`.

@@ -27,7 +27,8 @@ Recognized flags: `--yes` (skip confirmation), `--with rai,fact-checker`.
 `.specify/extensions/squad/scripts/bash/squad-bridge.sh <subcommand> --json`
 (PowerShell: `.specify/extensions/squad/scripts/powershell/squad-bridge.ps1 <subcommand> --json`).
 Output is JSON. Exit `1` = usage/prerequisite error (`{"ok":false,"error","hint"}`:
-show both and stop). Exit `2` = `squad health` gate failed.
+show both and stop). Exit `2` = `squad health` gate failed. Exit `3` = partial
+apply: health passed but a squad command failed (`failed_actions[]`).
 
 ## Steps
 
@@ -68,6 +69,9 @@ show both and stop). Exit `2` = `squad health` gate failed.
      then run `squad build --check` and `squad build`.
    - **Exit 2**: list the failing health checks and suggest `squad doctor`.
      Do not edit `.squad/` files to make checks pass.
+   - **Exit 3**: report a partial failure — list each `actions[]` entry with
+     `status: "failed"` and its `detail`, say what did succeed, and suggest
+     fixing the cause and re-running this command. Do not report success.
 7. **Report**: initialized (yes/no) and client, agents hired (name → role),
    extras, skill installed, health status. Next steps:
    `__SPECKIT_COMMAND_PLAN__` → `__SPECKIT_COMMAND_SQUAD_SYNC__`,

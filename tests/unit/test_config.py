@@ -61,6 +61,23 @@ def test_yaml_subset_rejects_bad_indentation(engine):
         engine.load_yaml_subset("a:\n    b: 1\n  c: 2\n")
 
 
+def test_yaml_subset_rejects_unquoted_star_keys(engine):
+    with pytest.raises(ValueError, match="quote the glob"):
+        engine.load_yaml_subset("ownership:\n  *.sql: data\n")
+    with pytest.raises(ValueError, match="quote the glob"):
+        engine.load_yaml_subset("ownership: {*.sql: data}\n")
+    assert engine.load_yaml_subset('ownership:\n  "*.sql": data\n') == {"ownership": {"*.sql": "data"}}
+
+
+def test_config_parse_error_fatal_for_write_commands(run, fake_squad, project):
+    _write(project, "squad-config.yml", "squad:\n  routing:\n    ownership:\n      *.sql: data\n")
+    for args in (["route"], ["decisions"], ["apply-team", "--plan", "plan.json"]):
+        code, data = run(*args)
+        assert code == 1 and data["ok"] is False and "squad-config.yml" in data["error"], args
+    code, data = run("status")
+    assert code == 0 and any("could not parse squad-config.yml" in w for w in data["warnings"])
+
+
 def _write(project, name, text):
     (project / ".specify" / "extensions" / "squad" / name).write_text(text, encoding="utf-8")
 

@@ -10,7 +10,8 @@ Usage:
 
 Subcommands: context, infer-team, apply-team, route, dispatch-plan, decisions, status.
 
-Exit codes: 0 ok, 1 usage/prerequisite error, 2 health gate failed.
+Exit codes: 0 ok, 1 usage/prerequisite error, 2 health gate failed,
+3 apply-team partially failed (a squad command failed; health passed).
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ ROUTING_START = "<!-- speckit-squad:routing:start -->"
 ROUTING_END = "<!-- speckit-squad:routing:end -->"
 ANNOTATION_RE = re.compile(r"\s*<!--\s*squad:agent=[^>]*?-->\s*$")
 LOCAL_BACKENDS = ("local", "worktree")
+# Subcommands that write files: a config parse error is fatal for them instead of a warning.
+WRITE_COMMANDS = ("apply-team", "route", "decisions")
 
 # --------------------------------------------------------------------------
 # Errors / small helpers
@@ -63,10 +66,26 @@ def _now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _read_text(path: Path) -> str:
+# Optional inputs that were skipped because they are not valid UTF-8 (reported as warnings by main()).
+_UNDECODABLE: List[str] = []
+
+
+def _not_utf8_error(path: Path, exc: UnicodeDecodeError) -> BridgeError:
+    return BridgeError(f"{path} is not valid UTF-8 (byte 0x{exc.object[exc.start]:02x} at offset {exc.start})",
+                       "Re-save the file as UTF-8 and re-run.")
+
+
+def _read_text(path: Path, required: bool = False, newline: Optional[str] = None) -> str:
+    """File text ("" if missing). Invalid UTF-8 raises BridgeError when ``required``, else is skipped with a warning."""
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+        with open(path, "r", encoding="utf-8", newline=newline) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+    except UnicodeDecodeError as exc:
+        if required:
+            raise _not_utf8_error(path, exc)
+        _UNDECODABLE.append(str(path))
         return ""
 
 
@@ -78,8 +97,12 @@ def _read_json(path: Path) -> Any:
 
 
 def _write_text_if_changed(path: Path, content: str) -> bool:
-    if path.is_file() and _read_text(path) == content:
-        return False
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as fh:
+            if fh.read() == content:
+                return False
+    except (OSError, UnicodeError):
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(content)
@@ -168,6 +191,13 @@ def _find_key_colon(text: str) -> int:
     return -1
 
 
+def _yaml_key(raw: str) -> str:
+    if raw.startswith("*"):
+        # PyYAML reads an unquoted leading '*' as an alias and rejects the file.
+        raise ValueError(f"unquoted key {raw!r} starts with '*'; quote the glob, e.g. \"{raw}\": ...")
+    return _unquote(raw)
+
+
 def _unquote(s: str) -> str:
     if len(s) >= 2 and s[0] == s[-1] == '"':
         try:
@@ -197,7 +227,7 @@ def parse_yaml_scalar(raw: str) -> Any:
             idx = _find_key_colon(item)
             if idx < 0:
                 raise ValueError(f"invalid flow mapping item: {item!r}")
-            result[_unquote(item[:idx].strip())] = parse_yaml_scalar(item[idx + 1:])
+            result[_yaml_key(item[:idx].strip())] = parse_yaml_scalar(item[idx + 1:])
         return result
     low = s.lower()
     if low in ("true", "yes", "on"):
@@ -267,7 +297,7 @@ def _parse_map(lines, i, indent):
         idx = _find_key_colon(content)
         if idx < 0:
             raise ValueError(f"expected 'key: value', got {content!r}")
-        key = _unquote(content[:idx].strip())
+        key = _yaml_key(content[:idx].strip())
         rest = content[idx + 1:].strip()
         i += 1
         if rest in ("|", ">", "|-", ">-", "|+", ">+"):
@@ -431,13 +461,17 @@ def env_config(environ: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     return result
 
 
-def _load_config_file(path: Path, warnings: List[str]) -> Dict[str, Any]:
+def _load_config_file(path: Path, warnings: List[str], strict: bool = False) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        data = load_yaml(_read_text(path))
-    except Exception as exc:  # noqa: BLE001 - any parser error degrades to {}
-        warnings.append(f"could not parse {path.name}: {exc}")
+        data = load_yaml(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - any read/parse error
+        message = f"could not parse {path.name}: {exc}"
+        if strict:
+            raise BridgeError(message, f"Fix {path} and re-run (quote keys that start with '*', "
+                                       "e.g. \"*.sql\": data).")
+        warnings.append(message + "; file ignored")
         return {}
     if not isinstance(data, dict):
         return {}
@@ -448,12 +482,16 @@ def _load_config_file(path: Path, warnings: List[str]) -> Dict[str, Any]:
     return section
 
 
-def load_config(repo_root: Path, warnings: List[str], environ: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """defaults < squad-config.yml < local-config.yml < SPECKIT_SQUAD_* env."""
+def load_config(repo_root: Path, warnings: List[str], environ: Optional[Dict[str, str]] = None,
+                strict: bool = False) -> Dict[str, Any]:
+    """defaults < squad-config.yml < local-config.yml < SPECKIT_SQUAD_* env.
+
+    ``strict`` (write commands) turns an unparsable config file into a BridgeError instead of a warning.
+    """
     cfg_dir = repo_root / ".specify" / "extensions" / "squad"
     merged = deep_merge(DEFAULT_CONFIG, {})
-    merged = deep_merge(merged, _load_config_file(cfg_dir / "squad-config.yml", warnings))
-    merged = deep_merge(merged, _load_config_file(cfg_dir / "local-config.yml", warnings))
+    merged = deep_merge(merged, _load_config_file(cfg_dir / "squad-config.yml", warnings, strict))
+    merged = deep_merge(merged, _load_config_file(cfg_dir / "local-config.yml", warnings, strict))
     merged = deep_merge(merged, env_config(environ))
     for key in V1_KEYS:
         merged.pop(key, None)
@@ -762,12 +800,23 @@ class SquadCLI:
         return self._roles
 
 
+def _strip_quotes(s: str) -> str:
+    return s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'" else s
+
+
+def _split_command(value: str, posix: bool) -> List[str]:
+    """Split a command line; non-POSIX shlex keeps surrounding quotes, so strip one matching pair per token."""
+    parts = shlex.split(value, posix=posix)
+    return parts if posix else [_strip_quotes(p) for p in parts]
+
+
 def resolve_squad_cli(repo_root: Path, environ=None) -> SquadCLI:
     """$SQUAD_CLI, then `squad` on PATH, then .squad/squad.mjs, then npx (SQUAD_ALLOW_NPX=1)."""
     environ = os.environ if environ is None else environ
     explicit = environ.get("SQUAD_CLI", "").strip()
     if explicit:
-        if Path(explicit).is_file():
+        if Path(_strip_quotes(explicit)).is_file():
+            explicit = _strip_quotes(explicit)
             argv = [explicit]
             if explicit.endswith((".js", ".mjs", ".cjs")):
                 node = shutil.which("node")
@@ -775,7 +824,7 @@ def resolve_squad_cli(repo_root: Path, environ=None) -> SquadCLI:
             elif explicit.endswith(".py"):
                 argv = [sys.executable, explicit]
             return SquadCLI(argv, "SQUAD_CLI")
-        parts = shlex.split(explicit, posix=os.name != "nt")
+        parts = _split_command(explicit, posix=os.name != "nt")
         if parts and shutil.which(parts[0]):
             return SquadCLI([shutil.which(parts[0]) or parts[0]] + parts[1:], "SQUAD_CLI")
         return SquadCLI(parts or None, "SQUAD_CLI")
@@ -921,7 +970,7 @@ def role_id_for(role_text: str, roles: Dict[str, str]) -> Optional[str]:
 
 def read_members(squad_dir: Path, roles: Dict[str, str]) -> List[Dict[str, Any]]:
     """Members from team.md tables, status reconciled with casting/registry.json."""
-    team = _read_text(squad_dir / "team.md")
+    team = _read_text(squad_dir / "team.md", required=True)
     registry = _read_json(squad_dir / "casting" / "registry.json")
     reg_agents = registry.get("agents") if isinstance(registry, dict) else None
     reg_agents = reg_agents if isinstance(reg_agents, dict) else {}
@@ -1000,7 +1049,8 @@ class Context:
         self.warnings: List[str] = []
         self.repo_root = find_repo_root(getattr(args, "repo_root", None))
         self.extension_dir = extension_dir()
-        self.config = load_config(self.repo_root, self.warnings, self.environ)
+        self.config = load_config(self.repo_root, self.warnings, self.environ,
+                                  strict=getattr(args, "command", None) in WRITE_COMMANDS)
         self.feature_dir, self.feature_source = resolve_feature(
             self.repo_root, getattr(args, "feature_dir", None), self.environ)
         self.features = list_features(self.repo_root)
@@ -1154,7 +1204,13 @@ def annotate_tasks(text: str, assignments: Dict[str, str]) -> Tuple[str, int]:
     out: List[str] = []
     changed = 0
     newline = "\r\n" if "\r\n" in text else "\n"
+    in_comment = False
     for line in text.splitlines():
+        # Same comment-block rule as parse_tasks: task lines inside <!-- ... --> are never annotated.
+        if in_comment or (line.strip().startswith("<!--") and "-->" not in line):
+            in_comment = "-->" not in line
+            out.append(line)
+            continue
         m = TASK_RE.match(line)
         if m and m.group(3) in assignments:
             base = ANNOTATION_RE.sub("", line).rstrip()
@@ -2016,7 +2072,8 @@ def cmd_apply_team(ctx: Context, args) -> Tuple[Dict[str, Any], int]:
         rows = build_routing_rows(Roster(members), ctx.config["routing"].get("ownership") or {})
         routing_info["rows"] = rows
         if routing_path.is_file():
-            new_text, changed, err = upsert_routing_block(_read_text(routing_path), rows)
+            # newline="" so a CRLF routing.md stays CRLF.
+            new_text, changed, err = upsert_routing_block(_read_text(routing_path, newline=""), rows)
             if err:
                 ctx.warnings.append(err)
             elif changed:
@@ -2101,16 +2158,19 @@ def cmd_apply_team(ctx: Context, args) -> Tuple[Dict[str, Any], int]:
                         f" Last build error: {detail.splitlines()[-1]} (squad 2.0.0 `init --sdk` generates an "
                         "invalid `const fact-checker` identifier and the config needs @bradygaster/squad-sdk "
                         "installed locally).")
-    if any(a.get("status") == "failed" for a in actions):
-        ctx.warnings.append("one or more squad commands failed; see actions[]")
+    # In SDK mode a failed `build --check` repaired by a successful `squad build` is not a failure.
+    repaired = (result.get("build") or {}).get("build") == "ok"
+    failed = [a["cmd"] for a in actions
+              if a.get("status") == "failed" and not (a["action"] == "build-check" and repaired)]
+    if failed:
+        result["failed_actions"] = failed
+        if code == 0:
+            code = 3
     return result, code
 
 
-def _route_feature(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
-    tasks_path = feature_dir / "tasks.md"
-    if not tasks_path.is_file():
-        raise BridgeError(f"tasks.md not found in {ctx.rel(feature_dir)}", "Run /speckit.tasks first.")
-    tasks = parse_tasks(_read_text(tasks_path))
+def _route_feature(ctx: Context, feature_dir: Path, tasks_text: str) -> Dict[str, Any]:
+    tasks = parse_tasks(tasks_text)
     roster = ctx.roster()
     if not roster.names:
         ctx.warnings.append("no active Squad agents on the roster; tasks fall back to "
@@ -2122,7 +2182,7 @@ def _route_feature(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
         "feature_dir": ctx.rel(feature_dir),
         "generated_at": _now_iso(),
         "strategy": ctx.config["routing"].get("strategy"),
-        "roster": roster.names,
+        "roster": sorted(roster.names),
         "tasks": routed,
         "summary": routing_summary(routed),
     }
@@ -2130,21 +2190,38 @@ def _route_feature(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
 
 def cmd_route(ctx: Context, args) -> Dict[str, Any]:
     feature_dir = require_feature(ctx)
-    doc = _route_feature(ctx, feature_dir)
+    tasks_path = feature_dir / "tasks.md"
+    if not tasks_path.is_file():
+        raise BridgeError(f"tasks.md not found in {ctx.rel(feature_dir)}", "Run /speckit.tasks first.")
+    if not ctx.squad_initialized:
+        raise BridgeError(f"no Squad team: {ctx.rel(ctx.squad_dir / 'team.md')} not found",
+                          "Run speckit.squad.init first, then re-run route.")
+    # One strict read (newline="" keeps CRLF) feeds both routing and --annotate.
+    text = _read_text(tasks_path, required=True, newline="")
+    doc = _route_feature(ctx, feature_dir, text)
     out = ctx.path_arg(args.out) if getattr(args, "out", None) else feature_dir / ROUTING_FILE
     _write_text_if_changed(out, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     result = dict(doc)
     result["routing_file"] = ctx.rel(out)
     if getattr(args, "annotate", False):
-        tasks_path = feature_dir / "tasks.md"
-        with open(tasks_path, "r", encoding="utf-8", newline="") as fh:
-            text = fh.read()
         new_text, changed = annotate_tasks(text, {t["id"]: t["agent"] for t in doc["tasks"]})
         if new_text != text:
             with open(tasks_path, "w", encoding="utf-8", newline="") as fh:
                 fh.write(new_text)
         result["annotated"] = changed
     return result
+
+
+def _routing_roster_stale(ctx: Context, data: Dict[str, Any]) -> bool:
+    """True (with a warning) when squad-routing.json was generated for a different roster."""
+    saved = data.get("roster")
+    saved = sorted(str(n) for n in saved) if isinstance(saved, list) else []
+    current = sorted(ctx.roster().names)
+    if saved == current:
+        return False
+    ctx.warnings.append(f"squad-routing.json was generated for roster {saved} but the current "
+                        f"roster is {current}; re-run route")
+    return True
 
 
 def _load_routing(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
@@ -2154,7 +2231,7 @@ def _load_routing(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
         raise BridgeError(f"{ctx.rel(path)} not found or invalid", "Run speckit.squad.route first.")
     tasks_path = feature_dir / "tasks.md"
     if tasks_path.is_file():
-        ids = {t["id"] for t in parse_tasks(_read_text(tasks_path))}
+        ids = {t["id"] for t in parse_tasks(_read_text(tasks_path, required=True))}
         if ids != {t.get("id") for t in data.get("tasks", [])}:
             ctx.warnings.append("tasks.md task IDs differ from squad-routing.json; re-run route")
     return data
@@ -2187,6 +2264,7 @@ def cmd_dispatch_plan(ctx: Context, args) -> Dict[str, Any]:
         })
     return {
         "feature": data.get("feature"),
+        "next": ["speckit.squad.route"] if _routing_roster_stale(ctx, data) else [],
         "routing_file": ctx.rel(feature_dir / ROUTING_FILE),
         "copilot": {"requested": want_copilot, "on_roster": roster.has_copilot, "applied": use_copilot},
         "labels": labels,
@@ -2278,7 +2356,7 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
     unrouted = []
     routing_source = None
     if ctx.feature_dir and (ctx.feature_dir / "tasks.md").is_file():
-        tasks = parse_tasks(_read_text(ctx.feature_dir / "tasks.md"))
+        tasks = parse_tasks(_read_text(ctx.feature_dir / "tasks.md", required=True))
         saved = _read_json(ctx.feature_dir / ROUTING_FILE)
         assign: Dict[str, Dict[str, Any]] = {}
         if isinstance(saved, dict) and saved.get("schema") == ROUTING_SCHEMA:
@@ -2287,6 +2365,8 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
             missing = [t["id"] for t in tasks if t["id"] not in assign]
             if missing:
                 next_cmds.append(f"speckit.squad.route  # {len(missing)} task(s) not routed yet")
+            elif _routing_roster_stale(ctx, saved):
+                next_cmds.append("speckit.squad.route  # roster changed since routing")
         else:
             next_cmds.append("speckit.squad.route")
         live = {t["id"]: t for t in route_tasks(tasks, roster, ctx.config)}
@@ -2474,6 +2554,7 @@ HANDLERS = {
 def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in argv
+    _UNDECODABLE.clear()
     try:
         args = build_parser().parse_args(argv)
         as_json = bool(getattr(args, "json", False))
@@ -2486,12 +2567,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             data, code = cmd_apply_team(ctx, args)
         else:
             data = HANDLERS[args.command](ctx, args)
+        for p in dict.fromkeys(_UNDECODABLE):
+            ctx.warnings.append(f"{ctx.rel(Path(p))} is not valid UTF-8; ignored")
         payload: Dict[str, Any] = {"ok": code == 0, "command": args.command}
         payload.update(data)
         payload["warnings"] = ctx.warnings
+        failed = data.get("failed_actions") or []
         if code == 2:
             payload["error"] = "squad health gate failed"
+            if failed:
+                payload["error"] += f" ({len(failed)} squad command(s) also failed: {'; '.join(failed)})"
             payload["hint"] = data.get("hint") or "Inspect health.checks, fix the failing items, then re-run."
+        elif code == 3:
+            payload["error"] = f"{len(failed)} squad command(s) failed: {'; '.join(failed)}"
+            payload["hint"] = ("Partial apply: see actions[] (status 'failed', detail). Fix the cause and re-run "
+                               "apply-team (agents already hired are skipped).")
         if as_json:
             print(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
         else:

@@ -30,7 +30,8 @@ need explicit confirmation), `--dry-run` (show the proposal only).
 `.specify/extensions/squad/scripts/bash/squad-bridge.sh <subcommand> --json`
 (PowerShell: `.specify/extensions/squad/scripts/powershell/squad-bridge.ps1 <subcommand> --json`).
 Exit `1` = usage/prerequisite error (show `error` + `hint`, stop). Exit `2` =
-`squad health` gate failed.
+`squad health` gate failed. Exit `3` = partial apply: health passed but a squad
+command failed (`failed_actions[]`).
 
 ## Steps
 
@@ -62,6 +63,9 @@ Exit `1` = usage/prerequisite error (show `error` + `hint`, stop). Exit `2` =
      `squad.config.ts`, then run `squad build --check` and `squad build`.
    - **Exit 2**: show failing checks, suggest `squad doctor`; do not patch
      `.squad/` by hand.
+   - **Exit 3**: report a partial failure — list each `actions[]` entry with
+     `status: "failed"` and its `detail` next to what succeeded; do not report
+     the team as in sync. Suggest fixing the cause and re-running.
 6. **Report**: added / kept / retired (or pending manual retirement) counts,
    health status. If tasks exist,
    suggest `__SPECKIT_COMMAND_SQUAD_ROUTE__` so new agents receive work.

@@ -150,7 +150,13 @@ def test_decisions_refuse_inbox_for_non_local_backend(run, squad_team, project):
     assert not (squad / "decisions").exists()
 
 
-@pytest.mark.parametrize("flag,count", [([], 6), (["--all-features"], 6)])
-def test_decisions_feature_scope(run, flag, count):
-    code, data = run("decisions", *flag)
-    assert len(data["entries"]) == count
+def test_decisions_feature_scope(run, project):
+    (project / "specs/002-smart-tagging/research.md").write_text(
+        "# Research\n\n## Tagging model\n\n- **Decision**: CLIP embeddings\n- **Rationale**: zero-shot\n",
+        encoding="utf-8")
+    code, active = run("decisions")
+    assert code == 0 and len(active["entries"]) == 6
+    assert {e["scope"] for e in active["entries"]} == {"constitution", "001-photo-albums"}
+    code, every = run("decisions", "--all-features")
+    assert code == 0 and len(every["entries"]) == 7
+    assert [e["title"] for e in every["entries"] if e["scope"] == "002-smart-tagging"] == ["Tagging model"]

@@ -229,11 +229,14 @@ Running it again produces no diff.
 `dispatch.copilot` is on and `@copilot` is on the roster. Run by hand, it
 first calls `speckit.github.taskstoissues` for tasks that have no issue yet.
 It keeps an existing, different `squad:<agent>` label unless you pass
-`--relabel`.
+`--relabel`. Because labels hand an issue to AI agents, it only labels issues
+whose title starts with the task ID and whose author is you or a repository
+collaborator; look-alikes and duplicate matches are reported, never labeled.
 
-**`decisions`** extracts constitution principles and `research.md`
-Decision/Rationale blocks and asks you to confirm them. With the `squad_state`
-MCP server, principles go to `memory.write` (class `POLICY`) and decisions to
+**`decisions`** extracts constitution principles and the active feature's
+`research.md` Decision/Rationale blocks (every feature's with `--all-features`)
+and asks you to confirm them. With the `squad_state` MCP server, principles go
+to `memory.write` (class `POLICY`) and decisions to
 `squad_decide`. Without it, on the `local` or `worktree` backend, it writes
 only the confirmed entries to
 `.squad/decisions/inbox/speckit-<feature|constitution>-<slug>.md`, skipping
@@ -409,7 +412,8 @@ asking for confirmation, and calling the GitHub MCP tools.
 - **Usable on its own.** Every subcommand (`context`, `infer-team`,
   `apply-team`, `route`, `dispatch-plan`, `decisions`, `status`) prints a
   readable summary, or JSON with `--json`. Exit codes: `0` success, `1` usage or
-  missing prerequisite, `2` Squad health gate failed.
+  missing prerequisite, `2` Squad health gate failed, `3` `apply-team` partly
+  applied (a Squad command failed; see `failed_actions`).
 
 ```bash
 E=.specify/extensions/squad/scripts/bash/squad-bridge.sh
