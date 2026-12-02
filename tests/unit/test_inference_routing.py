@@ -122,6 +122,76 @@ def test_url_routes_do_not_beat_real_paths(engine):
     ]
 
 
+@pytest.mark.parametrize("citation", [
+    "(canonical constraints: specs/001-snake/data-model.md and specs/001-snake/plan.md)",
+    "(reference: specs/001-snake/data-model.md)",
+    "(see specs/001-snake/data-model.md)",
+    "as defined in specs/001-snake/data-model.md",
+    "following helpers from specs/001-snake/data-model.md",
+])
+def test_cited_sources_do_not_override_writable_targets(engine, citation):
+    roster = _roster(engine, ("lead", "lead"), ("web", "frontend"))
+    cfg = {"routing": {"ownership": {"specs/**": "lead", "src/**": "web"}}}
+    task = _task(engine, f"- [ ] T001 Implement controls in src/main.js {citation}")
+    routed = engine.route_tasks([task], roster, cfg)[0]
+    assert routed["paths"] == ["src/main.js"]
+    assert "specs/001-snake/data-model.md" in routed["reference_paths"]
+    assert routed["agent"] == "web"
+    assert routed["confidence"] == 1.0 and routed["reason"] == "ownership: src/** -> web"
+
+
+def test_source_before_target_does_not_hide_target(engine):
+    task = _task(engine, "- [ ] T001 Use helpers from backend/src/lib/util.py in tests/unit/test_util.py")
+    assert task["paths"] == ["tests/unit/test_util.py"]
+    assert task["reference_paths"] == ["backend/src/lib/util.py"]
+
+
+def test_reference_only_glob_does_not_create_certain_ownership(engine):
+    roster = _roster(engine, ("lead", "lead"), ("web", "frontend"))
+    cfg = {"routing": {"ownership": {"specs/**": "lead"}}}
+    task = _task(engine, "- [ ] T001 Implement controls in src/main.js "
+                 "(canonical constraints: specs/001-snake/data-model.md)")
+    routed = engine.route_tasks([task], roster, cfg)[0]
+    assert routed["confidence"] < 1.0 and not routed["reason"].startswith("ownership")
+
+
+def test_reference_filenames_do_not_override_targets_via_keywords(engine):
+    roster = _roster(engine, ("lead", "lead"), ("web", "frontend"), ("qa", "tester"))
+    cfg = {"routing": {"strategy": "keyword", "ownership": {}}}
+    task = _task(engine, "- [ ] T001 Implement controls in frontend/main.js "
+                 "(reference: specs/001-snake/tests.md)")
+    routed = engine.route_tasks([task], roster, cfg)[0]
+    assert routed["agent"] == "web" and routed["reason"] == "keyword: frontend"
+
+
+def test_reference_words_within_paths_do_not_reclassify_later_targets(engine):
+    task = _task(engine, "- [ ] T001 Update src/source.js and src/main.js "
+                 "(reference: specs/001-snake/data-model.md) and src/app.js")
+    assert task["paths"] == ["src/source.js", "src/main.js", "src/app.js"]
+    assert task["reference_paths"] == ["specs/001-snake/data-model.md"]
+
+
+def test_explicit_config_precedence_among_targets_and_ambiguous_owners(engine):
+    roster = _roster(engine, ("lead", "lead"), ("api", "backend"), ("web", "frontend"), ("qa", "tester"))
+    cfg = {"routing": {"ownership": {"frontend/**": "web", "backend/**": "api",
+                                    "frontend/**/*.test.ts": "qa"}}}
+    task = _task(engine, "- [ ] T001 Update backend/api.py and frontend/main.test.ts")
+    routed = engine.route_tasks([task], roster, cfg)[0]
+    assert routed["agent"] == "web"  # Config glob precedence still wins over path order/specificity.
+    assert routed["reason"].startswith("ownership: frontend/** -> web")
+    assert routed["confidence"] < 1.0
+    assert "ambiguous targets:" in routed["reason"]
+    assert "backend/api.py -> api" in routed["reason"]
+    assert "frontend/main.test.ts -> web" in routed["reason"]
+
+
+def test_heuristic_multi_target_ownership_exposes_uncertainty(engine):
+    roster = _roster(engine, ("lead", "lead"), ("api", "backend"), ("web", "frontend"))
+    task = _task(engine, "- [ ] T001 Update backend/api.py and frontend/main.js")
+    routed = engine.route_tasks([task], roster, CFG)[0]
+    assert routed["confidence"] < 0.9 and "ambiguous targets:" in routed["reason"]
+
+
 def test_fallback_chain_only_routes_to_roster(engine):
     roster = _roster(engine, ("boss", "lead"), ("full", "fullstack"))
     cfg = {"routing": {"strategy": "path-first", "unrouted": "docs", "ownership": {"infra/**": "devops"}}}

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -486,7 +487,7 @@ def load_config(repo_root: Path, warnings: List[str], environ: Optional[Dict[str
                 strict: bool = False) -> Dict[str, Any]:
     """defaults < squad-config.yml < local-config.yml < SPECKIT_SQUAD_* env.
 
-    ``strict`` (write commands) turns an unparsable config file into a BridgeError instead of a warning.
+    ``strict`` (writes and dispatch planning) turns unparsable config into a BridgeError, not a warning.
     """
     cfg_dir = repo_root / ".specify" / "extensions" / "squad"
     merged = deep_merge(DEFAULT_CONFIG, {})
@@ -1050,7 +1051,7 @@ class Context:
         self.repo_root = find_repo_root(getattr(args, "repo_root", None))
         self.extension_dir = extension_dir()
         self.config = load_config(self.repo_root, self.warnings, self.environ,
-                                  strict=getattr(args, "command", None) in WRITE_COMMANDS)
+                                  strict=getattr(args, "command", None) in WRITE_COMMANDS + ("dispatch-plan",))
         self.feature_dir, self.feature_source = resolve_feature(
             self.repo_root, getattr(args, "feature_dir", None), self.environ)
         self.features = list_features(self.repo_root)
@@ -1126,24 +1127,32 @@ def extract_paths(text: str) -> List[str]:
     """Repo-relative file paths in task text; the path following " in " (Spec Kit convention) comes first."""
     paths: List[str] = []
     preferred: List[str] = []
+    text = re.sub(r"https?://[^\s`<>]+", "", text)
     for m in PATH_RE.finditer(text):
         p = m.group(1).strip("`'\"()[],;:")
         if p.endswith("."):
             p = p.rstrip(".")
         start = m.start(1)
+        formatted = start > 0 and text[start - 1] == "`"
         if text[max(0, start - 8):start].lower().endswith(("http://", "https://")) or "://" in p:
             continue
         if not p or p in ("/", "./", "../") or re.match(r"^\d+(\.\d+)+$", p):
             continue
         if "/" not in p and not _FILE_LIKE_RE.search(p):
             continue
+        if ("/" not in p and "." in p and not formatted
+                and not p.startswith(("Dockerfile.", "Makefile."))):
+            stem = p.rsplit(".", 1)[0]
+            if not (stem.islower() or stem.isupper() or "-" in stem or "_" in stem):
+                # Unformatted mixed-case dotted names can be product names, not files.
+                continue
         file_like = bool(_FILE_LIKE_RE.search(p.rstrip("/").rsplit("/", 1)[-1]))
         if p.startswith("/") and not (file_like and _PATHY_DIR_RE.search(p)):
             # "GET /api/albums", "/api/v1/albums/:id" are URL routes, not repo-relative paths
             continue
         if "/" in p and not file_like and not p.endswith("/"):
             # "read/write", "UI/UX" style tokens are not file paths
-            if not _PATHY_DIR_RE.search(p + "/") and p.count("/") < 2:
+            if not (formatted or _PATHY_DIR_RE.search(p + "/")):
                 continue
         if p in paths:
             continue
@@ -1151,6 +1160,38 @@ def extract_paths(text: str) -> List[str]:
         if re.search(r"\b(?:in|at|under|to)\s+[`'\"(]*$", text[max(0, start - 12):start], re.I):
             preferred.append(p)
     return preferred + [p for p in paths if p not in preferred]
+
+
+def task_paths(title: str) -> Tuple[List[str], List[str]]:
+    """Separate writable paths from cited constraints and source documents."""
+    reference_blocks = list(re.finditer(
+        r"\((?:(?:canonical\s+constraints?|references?|sources?)\s*:|see(?:\s+also)?\b)[^)]*\)",
+        title, re.I))
+    targets: List[str] = []
+    references: List[str] = []
+    cues = re.compile(r"\b(from|see(?: also)?(?: details)?(?: in)?|references?|sources?|constraints?|"
+                      r"per|according to|based on|as defined in|refer(?:ring)? to|following|using|"
+                      r"in|at|under|to|edit|update|modify|create|write|add)\b", re.I)
+    target_cues = {"in", "at", "under", "to", "edit", "update", "modify", "create", "write", "add"}
+    paths = extract_paths(title)
+    occurrences = {path: list(re.finditer(r"(?<![\w/.@+-])" + re.escape(path) + r"(?![\w/])", title))
+                   for path in paths}
+    context = list(title)
+    # Words inside paths or a parenthetical citation must not change later path intent.
+    for match in reference_blocks + [m for matches in occurrences.values() for m in matches]:
+        context[match.start():match.end()] = " " * (match.end() - match.start())
+    context_text = "".join(context)
+    for path in paths:
+        is_target = False
+        for occurrence in occurrences[path]:
+            if any(b.start() <= occurrence.start() < b.end() for b in reference_blocks):
+                continue
+            preceding = list(cues.finditer(context_text[:occurrence.start()]))
+            if not preceding or preceding[-1].group().lower() in target_cues:
+                is_target = True
+                break
+        (targets if is_target else references).append(path)
+    return targets, references
 
 
 def parse_tasks(text: str) -> List[Dict[str, Any]]:
@@ -1186,6 +1227,7 @@ def parse_tasks(text: str) -> List[Dict[str, Any]]:
                 story = mm.group(1)
             rest = rest[mm.end():]
         title = re.sub(r"\s+", " ", rest).strip()
+        paths, reference_paths = task_paths(title)
         tasks.append({
             "id": m.group(3),
             "title": title,
@@ -1193,7 +1235,8 @@ def parse_tasks(text: str) -> List[Dict[str, Any]]:
             "parallel": parallel,
             "story": story,
             "phase": phase,
-            "paths": extract_paths(title),
+            "paths": paths,
+            "reference_paths": reference_paths,
             "line": lineno,
         })
     return tasks
@@ -1619,7 +1662,10 @@ def route_tasks(tasks: List[Dict[str, Any]], roster: Roster, cfg: Dict[str, Any]
             return None
 
         def by_keyword():
-            d = keyword_domain(task["title"])
+            text = task["title"]
+            for reference in task.get("reference_paths", []):
+                text = text.replace(reference, "")
+            d = keyword_domain(text)
             if d:
                 a, r = resolve_target(d, roster)
                 if a:
@@ -1649,7 +1695,25 @@ def route_tasks(tasks: List[Dict[str, Any]], roster: Roster, cfg: Dict[str, Any]
             agent, role = a or unrouted, r
             reason = f"unrouted -> {agent}"
             confidence = 0.2
+        candidates = []
+        for path in task["paths"]:
+            owner = None
+            for _, rx, target in ownership:
+                if rx.match(re.sub(r"^\./", "", path)):
+                    owner, _ = resolve_target(target, roster)
+                    if owner:
+                        break
+            if owner is None:
+                domain = domain_for_path(path)
+                if domain:
+                    owner, _ = resolve_target(domain, roster)
+            if owner:
+                candidates.append((path, owner))
+        if len({owner for _, owner in candidates}) > 1:
+            reason += "; ambiguous targets: " + ", ".join(f"{p} -> {a}" for p, a in candidates)
+            confidence = min(confidence, 0.65)
         entry = {k: task[k] for k in ("id", "title", "done", "parallel", "story", "phase", "paths", "line")}
+        entry["reference_paths"] = task.get("reference_paths", [])
         entry.update({
             "agent": agent,
             "role": role,
@@ -1931,8 +1995,6 @@ def cmd_context(ctx: Context, args) -> Dict[str, Any]:
 
 
 def cmd_infer_team(ctx: Context, args) -> Dict[str, Any]:
-    if not ctx.features and ctx.feature_dir is None:
-        raise BridgeError("no Spec Kit features found under specs/", "Run /speckit.specify and /speckit.plan first.")
     result = {"schema": PROPOSAL_SCHEMA, "generated_at": _now_iso()}
     result.update(infer_team(ctx))
     if getattr(args, "out", None):
@@ -2169,6 +2231,34 @@ def cmd_apply_team(ctx: Context, args) -> Tuple[Dict[str, Any], int]:
     return result, code
 
 
+def _routing_fingerprints(ctx: Context, tasks: List[Dict[str, Any]]) -> Dict[str, str]:
+    routing = dict(ctx.config.get("routing", {}))
+    # Ownership insertion order is precedence, so retain it in the canonical input.
+    routing["ownership"] = list((routing.get("ownership") or {}).items())
+    inputs = {
+        "tasks": [{k: v for k, v in task.items() if k not in ("done", "line")} for task in tasks],
+        "routing": routing,
+        "roster": [{k: m.get(k) for k in ("name", "role", "role_id", "status", "kind")}
+                   for m in ctx.members()],
+    }
+    return {key: hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+            for key, value in inputs.items()}
+
+
+def _routing_staleness(ctx: Context, data: Dict[str, Any],
+                       tasks: List[Dict[str, Any]]) -> List[str]:
+    saved = data.get("input_fingerprints")
+    if not isinstance(saved, dict):
+        return ["legacy routing has no input fingerprints"]
+    current = _routing_fingerprints(ctx, tasks)
+    reasons = [f"{key} changed since routing" for key, value in current.items() if saved.get(key) != value]
+    if any(w.startswith("could not parse ") for w in ctx.warnings):
+        reasons.append("routing config could not be parsed")
+    if "roster changed since routing" in reasons:
+        reasons.append(f"current roster: {sorted(ctx.roster().names)}")
+    return reasons
+
+
 def _route_feature(ctx: Context, feature_dir: Path, tasks_text: str) -> Dict[str, Any]:
     tasks = parse_tasks(tasks_text)
     roster = ctx.roster()
@@ -2183,6 +2273,7 @@ def _route_feature(ctx: Context, feature_dir: Path, tasks_text: str) -> Dict[str
         "generated_at": _now_iso(),
         "strategy": ctx.config["routing"].get("strategy"),
         "roster": sorted(roster.names),
+        "input_fingerprints": _routing_fingerprints(ctx, tasks),
         "tasks": routed,
         "summary": routing_summary(routed),
     }
@@ -2200,6 +2291,11 @@ def cmd_route(ctx: Context, args) -> Dict[str, Any]:
     text = _read_text(tasks_path, required=True, newline="")
     doc = _route_feature(ctx, feature_dir, text)
     out = ctx.path_arg(args.out) if getattr(args, "out", None) else feature_dir / ROUTING_FILE
+    previous = _read_json(out)
+    if (isinstance(previous, dict) and previous.get("generated_at")
+            and {k: v for k, v in previous.items() if k != "generated_at"}
+            == {k: v for k, v in doc.items() if k != "generated_at"}):
+        doc["generated_at"] = previous["generated_at"]
     _write_text_if_changed(out, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     result = dict(doc)
     result["routing_file"] = ctx.rel(out)
@@ -2212,28 +2308,20 @@ def cmd_route(ctx: Context, args) -> Dict[str, Any]:
     return result
 
 
-def _routing_roster_stale(ctx: Context, data: Dict[str, Any]) -> bool:
-    """True (with a warning) when squad-routing.json was generated for a different roster."""
-    saved = data.get("roster")
-    saved = sorted(str(n) for n in saved) if isinstance(saved, list) else []
-    current = sorted(ctx.roster().names)
-    if saved == current:
-        return False
-    ctx.warnings.append(f"squad-routing.json was generated for roster {saved} but the current "
-                        f"roster is {current}; re-run route")
-    return True
-
-
 def _load_routing(ctx: Context, feature_dir: Path) -> Dict[str, Any]:
     path = feature_dir / ROUTING_FILE
     data = _read_json(path)
     if not isinstance(data, dict) or data.get("schema") != ROUTING_SCHEMA:
         raise BridgeError(f"{ctx.rel(path)} not found or invalid", "Run speckit.squad.route first.")
     tasks_path = feature_dir / "tasks.md"
-    if tasks_path.is_file():
-        ids = {t["id"] for t in parse_tasks(_read_text(tasks_path, required=True))}
-        if ids != {t.get("id") for t in data.get("tasks", [])}:
-            ctx.warnings.append("tasks.md task IDs differ from squad-routing.json; re-run route")
+    tasks = parse_tasks(_read_text(tasks_path, required=True))
+    stale = _routing_staleness(ctx, data, tasks)
+    if stale:
+        raise BridgeError("stale squad-routing.json: " + "; ".join(stale),
+                          "Run speckit.squad.route (re-run route) before dispatch-plan.")
+    progress = {t["id"]: t["done"] for t in tasks}
+    for task in data.get("tasks", []):
+        task["done"] = progress[task["id"]]
     return data
 
 
@@ -2264,7 +2352,7 @@ def cmd_dispatch_plan(ctx: Context, args) -> Dict[str, Any]:
         })
     return {
         "feature": data.get("feature"),
-        "next": ["speckit.squad.route"] if _routing_roster_stale(ctx, data) else [],
+        "next": [],
         "routing_file": ctx.rel(feature_dir / ROUTING_FILE),
         "copilot": {"requested": want_copilot, "on_roster": roster.has_copilot, "applied": use_copilot},
         "labels": labels,
@@ -2355,6 +2443,7 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
                                          for n in roster.names}
     unrouted = []
     routing_source = None
+    routing_stale = False
     if ctx.feature_dir and (ctx.feature_dir / "tasks.md").is_file():
         tasks = parse_tasks(_read_text(ctx.feature_dir / "tasks.md", required=True))
         saved = _read_json(ctx.feature_dir / ROUTING_FILE)
@@ -2362,11 +2451,12 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
         if isinstance(saved, dict) and saved.get("schema") == ROUTING_SCHEMA:
             assign = {t["id"]: t for t in saved.get("tasks", [])}
             routing_source = ctx.rel(ctx.feature_dir / ROUTING_FILE)
-            missing = [t["id"] for t in tasks if t["id"] not in assign]
-            if missing:
-                next_cmds.append(f"speckit.squad.route  # {len(missing)} task(s) not routed yet")
-            elif _routing_roster_stale(ctx, saved):
-                next_cmds.append("speckit.squad.route  # roster changed since routing")
+            stale = _routing_staleness(ctx, saved, tasks)
+            if stale:
+                routing_stale = True
+                ctx.warnings.append("stale squad-routing.json: " + "; ".join(stale) + "; re-run route")
+                next_cmds.append("speckit.squad.route  # " + "; ".join(stale))
+                assign = {}
         else:
             next_cmds.append("speckit.squad.route")
         live = {t["id"]: t for t in route_tasks(tasks, roster, ctx.config)}
@@ -2395,7 +2485,7 @@ def cmd_status(ctx: Context, args) -> Dict[str, Any]:
     result["domain_gaps"] = gaps
     if gaps and ctx.squad_initialized:
         next_cmds.append("speckit.squad.sync  # hire: " + ", ".join(g["suggested_agent"] for g in gaps))
-    if routing_source and result["progress"]["total"] > result["progress"]["done"]:
+    if routing_source and not routing_stale and result["progress"]["total"] > result["progress"]["done"]:
         next_cmds.append("speckit.squad.dispatch")
     result["next"] = next_cmds
     if getattr(args, "brief", False):

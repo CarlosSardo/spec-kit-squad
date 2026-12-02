@@ -210,7 +210,7 @@ def test_route_rejects_non_utf8_tasks_without_writing(run, squad_team, project):
     assert routing.read_bytes() == saved and tasks.read_bytes() == broken
 
 
-def test_routing_reused_with_changed_roster_warns(run, squad_team, project, fake_squad):
+def test_routing_reused_with_changed_roster_refuses_dispatch(run, squad_team, project, fake_squad):
     squad_team(("lead", "lead"))
     run("route")
     code, data = run("dispatch-plan")
@@ -218,13 +218,154 @@ def test_routing_reused_with_changed_roster_warns(run, squad_team, project, fake
     subprocess.run([sys.executable, str(REPO / "tests/unit/fake_squad.py"), "hire", "--name", "backend", "--role",
                     "backend"], cwd=project, check=True)
     code, data = run("dispatch-plan")
-    assert code == 0 and data["next"] == ["speckit.squad.route"]
-    assert any("re-run route" in w and "backend" in w for w in data["warnings"])
+    assert code == 1 and not data["ok"] and "labels" not in data
+    assert "roster" in data["error"] and "backend" in data["error"] and "re-run route" in data["hint"]
     code, status = run("status")
     assert any(n.startswith("speckit.squad.route") and "roster" in n for n in status["next"])
     run("route")
     code, data = run("dispatch-plan")
     assert data["next"] == []
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("same-id-path", "tasks"),
+    ("same-id-title", "tasks"),
+    ("added-task", "tasks"),
+    ("deleted-task", "tasks"),
+    ("ownership-config", "routing"),
+    ("ownership-order", "routing"),
+    ("roster-role", "roster"),
+    ("roster-status", "roster"),
+    ("legacy", "fingerprints"),
+])
+def test_stale_routing_requires_reroute(run, squad_team, project, mutation, reason):
+    squad = squad_team(("lead", "lead"), ("backend", "backend"), ("qa", "tester"))
+    feature = project / "specs/001-photo-albums"
+    tasks = feature / "tasks.md"
+    config = project / ".specify/extensions/squad/squad-config.yml"
+    if mutation == "ownership-order":
+        config.write_text('squad:\n  routing:\n    ownership:\n'
+                          '      "backend/**": backend\n      "backend/src/**": qa\n', encoding="utf-8")
+    code, routed = run("route")
+    assert code == 0
+    routing = feature / "squad-routing.json"
+    before = routing.read_bytes()
+    if mutation == "same-id-path":
+        tasks.write_text(tasks.read_text(encoding="utf-8").replace("backend/src/models/album.py",
+                                                                 "frontend/src/Album.tsx"), encoding="utf-8")
+    elif mutation == "same-id-title":
+        tasks.write_text(tasks.read_text(encoding="utf-8").replace("Create Album model", "Review Album model"),
+                         encoding="utf-8")
+    elif mutation == "added-task":
+        tasks.write_text(tasks.read_text(encoding="utf-8") + "\n- [ ] T099 Add in frontend/main.js\n",
+                         encoding="utf-8")
+    elif mutation == "deleted-task":
+        tasks.write_text("\n".join(line for line in tasks.read_text(encoding="utf-8").splitlines()
+                                    if "T009" not in line), encoding="utf-8")
+    elif mutation == "ownership-config":
+        config.write_text(config.read_text(encoding="utf-8").replace('"backend/src/auth/**": security',
+                                                                   '"backend/src/auth/**": qa'), encoding="utf-8")
+    elif mutation == "ownership-order":
+        config.write_text('squad:\n  routing:\n    ownership:\n'
+                          '      "backend/src/**": qa\n      "backend/**": backend\n', encoding="utf-8")
+    elif mutation == "roster-role":
+        team = squad / "team.md"
+        team.write_text(team.read_text(encoding="utf-8").replace("| Backend Developer |",
+                                                               "| Frontend Developer |", 1),
+                        encoding="utf-8")
+    elif mutation == "roster-status":
+        registry = squad / "casting/registry.json"
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        data["agents"]["backend"]["status"] = "retired"
+        registry.write_text(json.dumps(data), encoding="utf-8")
+    else:
+        saved = json.loads(before)
+        saved.pop("input_fingerprints")
+        routing.write_text(json.dumps(saved), encoding="utf-8")
+        before = routing.read_bytes()
+
+    code, status = run("status")
+    assert code == 0 and any(n.startswith("speckit.squad.route") and reason in n for n in status["next"])
+    assert "speckit.squad.dispatch" not in status["next"]
+    code, dispatch = run("dispatch-plan")
+    assert code == 1 and dispatch["ok"] is False
+    assert "stale" in dispatch["error"] and reason in dispatch["error"]
+    assert "speckit.squad.route" in dispatch["hint"] and "labels" not in dispatch
+    assert routing.read_bytes() == before
+    assert run("route")[0] == 0
+    assert run("dispatch-plan")[0] == 0
+
+
+def test_dispatch_refuses_unreadable_config_instead_of_using_defaults(run, squad_team, project):
+    squad_team(("lead", "lead"))
+    assert run("route")[0] == 0
+    config = project / ".specify/extensions/squad/squad-config.yml"
+    config.write_text("squad:\n  routing:\n    ownership:\n      *.sql: data\n", encoding="utf-8")
+    code, data = run("dispatch-plan")
+    assert code == 1 and not data["ok"] and "labels" not in data
+    assert "config" in data["error"]
+    code, status = run("status")
+    assert code == 0 and any(n.startswith("speckit.squad.route") and "config" in n for n in status["next"])
+
+
+def test_live_checkbox_progress_does_not_require_reroute(run, squad_team, project):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    code, routed = run("route")
+    assert code == 0
+    feature = project / "specs/001-photo-albums"
+    tasks = feature / "tasks.md"
+    routing = feature / "squad-routing.json"
+    before = routing.read_bytes()
+    text = tasks.read_text(encoding="utf-8")
+    text = text.replace("- [ ] T009", "- [X] T009").replace("- [x] T001", "- [ ] T001")
+    tasks.write_text(text.replace("T009 ", "T009  ") + "\n", encoding="utf-8")
+    code, dispatch = run("dispatch-plan")
+    assert code == 0 and dispatch["next"] == []
+    done = {task["task_id"]: task["done"] for task in dispatch["labels"]}
+    assert done["T009"] is True and done["T001"] is False
+    code, status = run("status")
+    assert code == 0 and status["progress"] == {"done": 2, "total": 16}
+    assert not any(n.startswith("speckit.squad.route") for n in status["next"])
+    assert routing.read_bytes() == before
+
+
+def test_route_preserves_bytes_mtime_and_timestamp_on_noop(run, engine, squad_team, project, monkeypatch):
+    squad_team(("lead", "lead"), ("backend", "backend"))
+    monkeypatch.setattr(engine, "_now_iso", lambda: "2026-12-01T10:00:00Z")
+    code, first = run("route", "--annotate")
+    assert code == 0 and first["annotated"] == 16
+    feature = project / "specs/001-photo-albums"
+    routing = feature / "squad-routing.json"
+    tasks = feature / "tasks.md"
+    before, annotated = routing.read_bytes(), tasks.read_bytes()
+    sentinel = 1_700_000_000_000_000_000
+    os.utime(routing, ns=(sentinel, sentinel))
+    os.utime(tasks, ns=(sentinel, sentinel))
+    monkeypatch.setattr(engine, "_now_iso", lambda: "2026-12-02T10:00:00Z")
+    for args in (["route"], ["route", "--annotate"]):
+        code, again = run(*args)
+        assert code == 0 and again["generated_at"] == first["generated_at"]
+        assert routing.read_bytes() == before and routing.stat().st_mtime_ns == sentinel
+        assert tasks.read_bytes() == annotated and tasks.stat().st_mtime_ns == sentinel
+        if "--annotate" in args:
+            assert again["annotated"] == 0
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("backend/src/models/album.py",
+                                                             "frontend/src/Album.tsx"), encoding="utf-8")
+    code, changed = run("route")
+    assert code == 0 and changed["generated_at"] == "2026-12-02T10:00:00Z"
+    assert routing.read_bytes() != before
+    assert changed["input_fingerprints"]["tasks"] != first["input_fingerprints"]["tasks"]
+
+
+def test_infer_team_fresh_project_has_lead_only(run, fake_squad, project):
+    shutil.rmtree(project / "specs")
+    (project / ".specify/feature.json").unlink()
+    code, result = run("infer-team", "--out", PLAN)
+    assert code == 0 and result["features_scanned"] == []
+    assert [(a["name"], a["role"]) for a in result["proposal"]["agents"]] == [("lead", "lead")]
+    assert result["proposal"]["add"] == [{"name": "lead", "role": "lead", "domains": ["architecture", "triage"]}]
+    assert json.loads((project / PLAN).read_text(encoding="utf-8"))["proposal"] == result["proposal"]
+    assert not (project / "specs").exists()
 
 
 def test_apply_team_keeps_crlf_routing_md(run, squad_team, project):
