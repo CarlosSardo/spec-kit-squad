@@ -63,6 +63,8 @@ PYTHON=${PYTHON:-$(command -v python3 || command -v python || echo python3)}
 # Windows (Git Bash): the engine prints native paths (D:\...); compare them in mixed form (D:/...).
 IS_WINDOWS=false
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) IS_WINDOWS=true ;; esac
+# Native jq.exe writes CRLF; --binary keeps LF so `read` and $(...) get clean values.
+if [[ $IS_WINDOWS == true ]]; then jq() { command jq --binary "$@"; }; fi
 native_path() { if [[ $IS_WINDOWS == true ]]; then cygpath -m "$1"; else (cd "$1" && pwd -P); fi; }
 # jq prelude: normalize a native path for comparison (separators; case on Windows).
 JQ_NORM='def norm: gsub("\\\\"; "/") | if $win then ascii_downcase else . end;'

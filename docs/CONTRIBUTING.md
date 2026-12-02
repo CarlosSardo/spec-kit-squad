@@ -163,13 +163,14 @@ The e2e cases take about a minute and need the same tools as `run.sh`.
 ### CI
 
 Every job runs in parallel; a push takes about as long as the slowest e2e job.
+All jobs use Python 3.11, the version Spec Kit requires (`PYTHON_VERSION` in
+`test.yml`).
 
 `.github/workflows/test.yml`:
 
 | Job | Runs on | What it checks |
 | --- | --- | --- |
-| `Unit / <os> / py<version>` | Linux, macOS, Windows × Python 3.11 and 3.15 | `tests/unit` (engine, launchers, manifest) with the fake Squad CLI; the engine runs without third-party packages; the bash launcher under `/bin/bash` (3.2 on macOS); on Windows, the PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8) and the `py -3` fallback |
-| `Unit / ubuntu / py3.16 (pre-release, non-blocking)` | Linux | `tests/unit` on the next Python; never fails the build |
+| `Unit / <os>` | Linux, macOS, Windows | `tests/unit` (engine, launchers, manifest) with the fake Squad CLI; the engine runs without third-party packages; the bash launcher under `/bin/bash` (3.2 on macOS); on Windows, the PowerShell launcher under pwsh and Windows PowerShell 5.1 (paths with spaces, UTF-8) and the `py -3` fallback |
 | `Integration / ubuntu / Squad 2` | Linux | `tests/integration` against the real Squad CLI |
 | `E2E / <os> / Spec Kit <min\|latest> / <sh\|ps>` | Linux (min and latest × sh and ps), macOS (sh, bash 3.2), Windows (ps, Git Bash) | `tests/e2e/run.sh --sdk` against real Spec Kit and Squad CLIs |
 | `CI result` | Linux | Passes only when every blocking job above passed |

@@ -8,7 +8,7 @@ on:
     branches:
       - main
   schedule:
-    # Weekly: catch new Spec Kit, Squad and Python releases ("minimum = latest" policy).
+    # Weekly: catch new Spec Kit and Squad releases ("minimum = latest" policy).
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
@@ -22,23 +22,23 @@ concurrency:
 env:
   # Keep in sync with requires.speckit_version in extension.yml (tests/unit/test_manifest.py checks it).
   SPECKIT_MIN_REF: v1.4.6
+  # The Python Spec Kit requires (requires-python in github/spec-kit's pyproject.toml).
+  PYTHON_VERSION: "3.11"
   SQUAD_CLI_SPEC: "@bradygaster/squad-cli@^2"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
   # ---------------------------------------------------------------------------
   # Unit: the engine, launchers and manifest with a fake Squad CLI (no network).
-  # Oldest and newest supported Python on every OS.
   # ---------------------------------------------------------------------------
   unit:
-    name: Unit / ${{ matrix.os }} / py${{ matrix.python }}
+    name: Unit / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu, macos, windows]
-        python: ["3.11", "3.15"]
     defaults:
       run:
         shell: bash
@@ -48,7 +48,7 @@ jobs:
 
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Engine runs without third-party packages
         run: python -I scripts/python/squad_bridge.py --help >/dev/null
@@ -119,26 +119,6 @@ jobs:
           'context via py -3 ok'
           Pop-Location
 
-  # Early warning for the next Python release; never blocks (not part of "CI result").
-  unit-prerelease:
-    name: Unit / ubuntu / py3.16 (pre-release, non-blocking)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: "3.16"
-          allow-prereleases: true
-
-      - name: Install test dependencies
-        run: python -m pip install --quiet -r requirements-dev.txt
-
-      - name: pytest tests/unit
-        run: python -m pytest tests/unit -q
-
   # ---------------------------------------------------------------------------
   # Integration: the engine against the real Squad CLI.
   # ---------------------------------------------------------------------------
@@ -152,6 +132,7 @@ jobs:
       - uses: ./.github/actions/setup-squad
         with:
           squad-spec: ${{ env.SQUAD_CLI_SPEC }}
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: pytest tests/integration
         run: uv run --no-project --with-requirements requirements-dev.txt python -m pytest tests/integration -q
@@ -206,7 +187,7 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         if: steps.speckit.outputs.skip != 'true'
         with:
-          python-version: "3.x"
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - uses: ./.github/actions/setup-squad
         if: steps.speckit.outputs.skip != 'true'
