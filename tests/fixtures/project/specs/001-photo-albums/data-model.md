@@ -3,7 +3,7 @@
 ## Album
 
 | Field | Type | Notes |
-|-------|------|-------|
+| ----- | ---- | ----- |
 | id | UUID | primary key |
 | title | text | unique per owner |
 | position | integer | drag-and-drop order |
@@ -12,7 +12,7 @@
 ## Photo
 
 | Field | Type | Notes |
-|-------|------|-------|
+| ----- | ---- | ----- |
 | id | UUID | primary key |
 | album_id | UUID | FK albums.id |
 | taken_at | timestamptz | sort key |

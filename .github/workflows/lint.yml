@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: DavidAnson/markdownlint-cli2-action@v23
+        # PULL_REQUEST_TEMPLATE.md is factory-managed and regenerated outside this repo.
         with:
           globs: |
             **/*.md
@@ -38,3 +39,4 @@ jobs:
             !.copilot/**
             !**/node_modules/**
             !tests/e2e/.work/**
+            !.github/PULL_REQUEST_TEMPLATE.md
